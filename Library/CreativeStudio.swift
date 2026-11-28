@@ -146,6 +146,9 @@ struct CreativeStudio:View {
     @State private var showVersionName=false
     @State private var useOriginal=false
     @State private var originalPreview=false
+    @State private var showHistogram=false
+    @State private var journal=PhotoEditJournal()
+    @State private var journalTarget:CreativeRecipe?
     @State private var panel=PhotoLabPanel.light
     @State private var expandedPreview=false
     @State private var pickingPointColor=false
@@ -205,6 +208,9 @@ struct CreativeStudio:View {
             }
         }
         .sheet(isPresented:$showMaskStudio){if let current{PhotoMaskStudio(url:vault.picture(current,original:useOriginal),recipe:$recipe)}}
+        .onChange(of:recipe){old,new in
+            if journalTarget==new{journalTarget=nil}else{journalTarget=nil;journal.record(old,at:Date())}
+        }
         .onChange(of:selected){_,_ in tasteScene = .auto;pickingPointColor=false;healing=false;healSource=nil}
         .onChange(of:useOriginal){_,_ in healing=false;healSource=nil;pickingPointColor=false}
         .onAppear{history=(try? JSONDecoder().decode([CreativeVersion].self,from:versionData)) ?? []}
@@ -240,7 +246,7 @@ struct CreativeStudio:View {
                                     guard fit.width>0,fit.height>0,previewReady else{return}
                                     let x=Double(v.location.x/fit.width),y=Double(v.location.y/fit.height)
                                     if healing{
-                                        guard let shot=current,recipe.crop=="Gốc",(recipe.rotation ?? 0)==0,recipe.mirror != true else{healing=false;healSource=nil;return}
+                                        guard let shot=current,recipe.crop=="Gốc",(recipe.rotation ?? 0)==0,recipe.mirror != true,recipe.lighting?.hasBackground != true else{healing=false;healSource=nil;return}
                                         let point=MaskPoint(x:x,y:y)
                                         if let a=healSource{
                                             let key=SemanticMaskEngine.sourceKey(vault.picture(shot,original:useOriginal))
@@ -256,7 +262,7 @@ struct CreativeStudio:View {
                                     while p.bands.count<8{p.bands.append(ProColorBand(hue:hues[p.bands.count]))}
                                     let band=ProColorBand(hue:color.hue,width:0.07)
                                     if p.bands.count==8{p.bands.append(band)}else{p.bands[8]=band}
-                                    recipe.proColor=p;pickingPointColor=false
+                                    p.perceptualHSL=true;recipe.proColor=p;pickingPointColor=false
                                 }).position(x:g.size.width/2,y:g.size.height/2)
                         }.overlay(alignment:.top){Text(healing ? (healSource==nil ? "Chạm vùng nguồn sạch":"Chạm điểm cần sửa"):"Chạm vào màu cần chỉnh").font(.caption).padding(7).background(.black.opacity(0.8),in:Capsule()).padding(5).allowsHitTesting(false)}
                     }
@@ -265,12 +271,15 @@ struct CreativeStudio:View {
                     Button{expandedPreview.toggle()}label:{Image(systemName:expandedPreview ? "arrow.down.right.and.arrow.up.left":"arrow.up.left.and.arrow.down.right").frame(width:44,height:44).background(.black.opacity(0.65),in:Circle())}
                         .accessibilityLabel(expandedPreview ? "Thu ảnh":"Xem ảnh lớn").padding(6)
                 }
-            HStack(spacing:10){
+            HStack(spacing:8){
+                Button{if let r=journal.stepBack(recipe){journalTarget=r;recipe=r}}label:{Image(systemName:"arrow.uturn.backward").frame(minWidth:30,minHeight:36)}.disabled(journal.undo.isEmpty || working).accessibilityLabel("Hoàn tác chỉnh sửa")
+                Button{if let r=journal.stepForward(recipe){journalTarget=r;recipe=r}}label:{Image(systemName:"arrow.uturn.forward").frame(minWidth:30,minHeight:36)}.disabled(journal.redo.isEmpty || working).accessibilityLabel("Làm lại chỉnh sửa")
                 Button{originalPreview.toggle()}label:{
-                    Label(originalPreview ? "Ảnh gốc":"Đã chỉnh",systemImage:"rectangle.split.2x1").font(.caption.weight(.semibold))
+                    Label(originalPreview ? "Gốc":"Đã chỉnh",systemImage:"rectangle.split.2x1").font(.caption.weight(.semibold))
                 }.buttonStyle(.bordered).tint(originalPreview ? Color.secondary:gold).accessibilityLabel("So sánh trước và sau")
                 Spacer(minLength:0)
-                if !previewReady && !previewError && !originalPreview{ProgressView().controlSize(.small);Text("Đang cập nhật").font(.caption2).foregroundStyle(.secondary)}
+                Button{showHistogram.toggle()}label:{Image(systemName:"chart.bar.xaxis").foregroundStyle(showHistogram ? gold:Color.secondary).frame(minWidth:30,minHeight:36)}.accessibilityLabel("Biểu đồ RGB")
+                if !previewReady && !previewError && !originalPreview{ProgressView().controlSize(.small).accessibilityLabel("Đang cập nhật")}
                 if previewError{Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityLabel("Không thể kết xuất ảnh")}
                 if shots.count>1{
                     Button{selected=max(0,selected-1)}label:{Image(systemName:"chevron.left").frame(width:30,height:36)}.disabled(selected==0).accessibilityLabel("Ảnh trước")
@@ -278,6 +287,7 @@ struct CreativeStudio:View {
                     Button{selected=min(shots.count-1,selected+1)}label:{Image(systemName:"chevron.right").frame(width:30,height:36)}.disabled(selected+1>=shots.count).accessibilityLabel("Ảnh sau")
                 }
             }.padding(.horizontal,12)
+            if showHistogram,previewReady,!originalPreview,let preview{StudioHistogramView(image:preview).id(qualityRevision).padding(.horizontal,12)}
             if currentBackgroundNeedsReview && !previewError{Text("Thay nền chưa được xác nhận · kiểm tra chủ thể trong Mockup").font(.caption2).foregroundStyle(.orange).lineLimit(2).padding(.horizontal,12)}
             if previewError{Text("Không thể kết xuất. Kiểm tra mặt nạ hoặc mockup.").font(.caption2).foregroundStyle(.orange).lineLimit(2).padding(.horizontal,12)}
         }.padding(.bottom,5)

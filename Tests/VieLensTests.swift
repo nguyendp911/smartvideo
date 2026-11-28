@@ -733,4 +733,44 @@ final class VieLensTests:XCTestCase {
         let bright=EditingFeatures(brightness:0.8,contrast:0.2,dark:0,bright:0.8,saturation:0.7,edge:0.1,aspect:1)
         XCTAssertLessThan(PremiumEffectsEngine.adaptiveStrength(0.8,features:bright),0.8)
     }
+    func testProfessionalCurveMonotonicAndHSL(){
+        var curve=ProCurve(low:0.12,mid:0.58,high:0.92);curve.smoothInterpolation=true
+        var previous=0.0
+        for i in 0...1000{let v=curve.value(Double(i)/1000);XCTAssertGreaterThanOrEqual(v+0.0000001,previous);XCTAssertTrue((0...1).contains(v));previous=v}
+        XCTAssertEqual(curve.value(0.5),0.58,accuracy:0.00001)
+        let c=ProColorEngine.hslRGB(0.0,1,0.5)
+        XCTAssertEqual(c.r,1,accuracy:0.00001);XCTAssertEqual(c.g,0,accuracy:0.00001);XCTAssertEqual(c.b,0,accuracy:0.00001)
+        let neutral=ProColorEngine.hslRGB(0.7,0,0.4)
+        XCTAssertEqual(neutral.r,0.4,accuracy:0.00001);XCTAssertEqual(neutral.b,0.4,accuracy:0.00001)
+    }
+    func testProfessionalWheelsAndQuantileBounds()throws{
+        var p=ProColorRecipe();p.shadowWheel=ProGradeWheel(hue:0.66,amount:0.8,luminance:0)
+        let dark=ProColorEngine.grade(ProRGB(r:0.15,g:0.15,b:0.15),recipe:p)
+        XCTAssertGreaterThan(dark.b,dark.r)
+        let light=ProColorEngine.grade(ProRGB(r:0.85,g:0.85,b:0.85),recipe:p)
+        XCTAssertEqual(light.r,light.b,accuracy:0.00001)
+        let mapped=ProColorEngine.quantileTone(0.5,source:[0.1,0.25,0.5,0.75,0.9],target:[0.2,0.4,0.8,0.9,0.98])
+        XCTAssertEqual(mapped,0.64,accuracy:0.00001)
+        XCTAssertEqual(try JSONDecoder().decode(ProColorRecipe.self,from:JSONEncoder().encode(p)),p)
+    }
+    func testPhotoEditJournalCoalescesAndRedo(){
+        var j=PhotoEditJournal(),a=CreativeRecipe(),b=a,c=a
+        b.exposure=0.2;c.exposure=0.4
+        let t=Date(timeIntervalSince1970:100)
+        j.record(a,at:t);j.record(b,at:t.addingTimeInterval(0.1))
+        XCTAssertEqual(j.undo.count,1)
+        XCTAssertEqual(j.stepBack(c),a)
+        XCTAssertEqual(j.stepForward(a),c)
+        a.exposure=1
+        j.record(c,at:t.addingTimeInterval(3))
+        XCTAssertEqual(j.stepBack(a),c)
+    }
+    func testStudioHistogramRealPixels()throws{
+        let rect=CGRect(x:0,y:0,width:16,height:16)
+        let image=CIImage(color:CIColor(red:1,green:0,blue:0)).cropped(to:rect)
+        let cg=try XCTUnwrap(SemanticMaskEngine.context.createCGImage(image,from:rect,format:.RGBA8,colorSpace:CGColorSpace(name:CGColorSpace.sRGB)!))
+        let h=try XCTUnwrap(StudioHistogram.analyze(cg))
+        XCTAssertEqual(h.red[63],128*128);XCTAssertEqual(h.green[0],128*128)
+        XCTAssertEqual(h.nearWhite,1,accuracy:0.0001)
+    }
 }

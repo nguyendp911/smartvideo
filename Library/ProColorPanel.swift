@@ -9,6 +9,7 @@ struct ProColorPanel:View{
     @State private var mode="HSL"
     @State private var bandIndex=0
     @State private var channel="RGB"
+    @State private var toneZone="Trung gian"
     @State private var importing=false
     @State private var busy=false
     @State private var message=""
@@ -21,7 +22,7 @@ struct ProColorPanel:View{
     private func ensureBand(_ i:Int){
         var p=pro
         while p.bands.count<=i && p.bands.count<8{p.bands.append(ProColorBand(hue:hues[p.bands.count]))}
-        recipe.proColor=p;bandIndex=i
+        p.perceptualHSL=true;recipe.proColor=p;bandIndex=i
     }
     private func band(_ key:WritableKeyPath<ProColorBand,Double>,fallback:Double)->Binding<Double>{
         Binding(get:{pro.bands.indices.contains(bandIndex) ? pro.bands[bandIndex][keyPath:key]:fallback},set:{v in
@@ -34,13 +35,18 @@ struct ProColorPanel:View{
         switch channel{case "R":return \.red;case "G":return \.green;case "B":return \.blue;default:return \.master}
     }
     private func curveValue(_ key:WritableKeyPath<ProCurve,Double>)->Binding<Double>{
-        Binding(get:{pro[keyPath:curveKey][keyPath:key]},set:{v in var p=pro;p[keyPath:curveKey][keyPath:key]=v;recipe.proColor=p})
+        Binding(get:{pro[keyPath:curveKey][keyPath:key]},set:{v in var p=pro;p[keyPath:curveKey][keyPath:key]=v;p[keyPath:curveKey].smoothInterpolation=true;recipe.proColor=p})
     }
+    private var selectedWheel:WritableKeyPath<ProColorRecipe,ProGradeWheel?>{
+        switch toneZone{case "Bóng tối":return \.shadowWheel;case "Vùng sáng":return \.highlightWheel;default:return \.midWheel}
+    }
+    private var wheel:Binding<ProGradeWheel>{Binding(get:{pro[keyPath:selectedWheel] ?? ProGradeWheel()},set:{v in var p=pro;p[keyPath:selectedWheel]=v;recipe.proColor=p})}
     var body:some View{
         VStack(alignment:.leading,spacing:10){
             Picker("Công cụ màu",selection:$mode){ForEach(["HSL","Curves","Grading","Ảnh mẫu"],id:\.self){Text($0).tag($0)}}.pickerStyle(.segmented)
             switch mode{
             case "HSL":
+                Toggle("HSL chính xác · Hue / Saturation / Lightness",isOn:Binding(get:{pro.perceptualHSL ?? false},set:{v in var p=pro;p.perceptualHSL=v;recipe.proColor=p})).font(.caption)
                 ScrollView(.horizontal,showsIndicators:false){
                     HStack(spacing:9){ForEach(0..<8,id:\.self){i in
                         Button{ensureBand(i)}label:{
@@ -61,26 +67,32 @@ struct ProColorPanel:View{
                 }else{Text("Chọn một dải màu để chỉnh.").font(.caption).foregroundStyle(.secondary)}
             case "Curves":
                 Picker("Kênh",selection:$channel){ForEach(["RGB","R","G","B"],id:\.self){Text($0).tag($0)}}.pickerStyle(.segmented)
-                Canvas{ctx,size in
-                    let curve=pro[keyPath:curveKey]
-                    var grid=Path()
-                    for i in 0...4{let x=size.width*CGFloat(i)/4,y=size.height*CGFloat(i)/4;grid.move(to:CGPoint(x:x,y:0));grid.addLine(to:CGPoint(x:x,y:size.height));grid.move(to:CGPoint(x:0,y:y));grid.addLine(to:CGPoint(x:size.width,y:y))}
-                    ctx.stroke(grid,with:.color(.white.opacity(0.12)),lineWidth:1)
-                    var line=Path()
-                    for i in 0...64{let x=Double(i)/64,p=CGPoint(x:size.width*x,y:size.height*(1-curve.value(x)));if i==0{line.move(to:p)}else{line.addLine(to:p)}}
-                    ctx.stroke(line,with:.color(channel=="R" ? .red:channel=="G" ? .green:channel=="B" ? .blue:gold),lineWidth:2)
-                }.frame(height:108).background(.black.opacity(0.35))
+                StudioCurveEditor(curve:Binding(get:{pro[keyPath:curveKey]},set:{v in var p=pro;p[keyPath:curveKey]=v;recipe.proColor=p}),tint:channel=="R" ? .red:channel=="G" ? .green:channel=="B" ? .blue:gold)
+                Text("Kéo trực tiếp ba điểm trên đường cong. Nội suy mượt, không vượt quá các điểm kiểm soát.").font(.caption2).foregroundStyle(.secondary)
                 control("Vùng tối",curveValue(\.low),0...1)
                 control("Trung gian",curveValue(\.mid),0...1)
                 control("Vùng sáng",curveValue(\.high),0...1)
                 Button("Đặt lại kênh"){var p=pro;p[keyPath:curveKey]=ProCurve();recipe.proColor=p}.font(.caption)
             case "Grading":
-                Text("Phối màu ấm/lạnh riêng từng vùng sáng tối.").font(.caption).foregroundStyle(.secondary)
-                control("Bóng tối",bind(\.shadowColor),-1...1)
-                control("Trung gian",bind(\.midColor),-1...1)
-                control("Vùng sáng",bind(\.highlightColor),-1...1)
+                Picker("Vùng màu",selection:$toneZone){ForEach(["Bóng tối","Trung gian","Vùng sáng"],id:\.self){Text($0).tag($0)}}.pickerStyle(.segmented)
+                HStack(alignment:.center,spacing:12){
+                    StudioGradeWheel(wheel:wheel).frame(maxWidth:160)
+                    VStack(alignment:.leading,spacing:6){
+                        Text("Hue \(Int(wheel.wrappedValue.hue*360))°").font(.caption.monospacedDigit())
+                        Text("Saturation \(Int(wheel.wrappedValue.amount*100))%").font(.caption.monospacedDigit())
+                        Button("Đặt lại vòng màu"){wheel.wrappedValue=ProGradeWheel()}.font(.caption)
+                    }
+                    Spacer(minLength:0)
+                }
+                control("Độ sáng vùng",Binding(get:{wheel.wrappedValue.luminance},set:{v in var w=wheel.wrappedValue;w.luminance=v;wheel.wrappedValue=w}),-1...1)
+                DisclosureGroup("Tinh chỉnh ấm/lạnh"){
+                    control("Bóng tối",bind(\.shadowColor),-1...1)
+                    control("Trung gian",bind(\.midColor),-1...1)
+                    control("Vùng sáng",bind(\.highlightColor),-1...1)
+                }
+                Text("Kéo tâm vòng để chọn sắc độ, khoảng cách tới tâm điều chỉnh cường độ.").font(.caption2).foregroundStyle(.secondary)
             default:
-                Text("Khớp thống kê màu RGB và tương phản ảnh mẫu ở mức giới hạn. Không sao chép nội dung.").font(.caption).foregroundStyle(.secondary)
+                Text("Khớp bảng màu RGB và phân bố sáng tối theo năm phân vị. Giới hạn thay đổi để tránh đẩy màu quá mức; không sao chép nội dung.").font(.caption).foregroundStyle(.secondary)
                 Button("Nhập ảnh mẫu từ Tệp",systemImage:"photo.badge.plus"){importing=true}.disabled(url==nil || busy)
                 if busy{ProgressView()}
                 if pro.reference != nil{
