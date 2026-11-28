@@ -276,7 +276,7 @@ struct MemoryReader:View{
         }.navigationTitle(record.kind.rawValue).navigationBarTitleDisplayMode(.inline)
     }
 }
-private struct SmartEventsView:View{
+struct SmartEventsView:View{
     let shots:[Shot];let vault:Vault
     var body:some View{
         List(SignatureIndex.events(shots)){event in
@@ -291,7 +291,7 @@ private struct SmartEventsView:View{
         }.navigationTitle("Smart Event")
     }
 }
-private struct ThenNowView:View{
+struct ThenNowView:View{
     let shots:[Shot];let vault:Vault
     @State private var first=0
     @State private var second=1

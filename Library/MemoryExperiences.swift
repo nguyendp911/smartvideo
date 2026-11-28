@@ -22,12 +22,22 @@ struct MemoryPortalView:View{
     @State private var opened=false
     @State private var target:StoryTarget?
     @State private var playing=false
+    @State private var replay=false
+    private var knownDays:[String]{MemoryReplayIndex.orderedDays(MemorySync.activeDays(shots:shots,stories:archive,life:life))}
     private var day:String{LifeDate.key(date)}
     private var items:[Shot]{shots.filter{$0.day==day}}
     var body:some View{
         NavigationStack{ScrollView{
             VStack(spacing:18){
                 DatePicker("Trở về ngày",selection:$date,displayedComponents:.date).onChange(of:date){_,_ in opened=false}
+                HStack{
+                    Button("Ngày có ký ức trước",systemImage:"chevron.left"){jump(-1)}.disabled(MemoryReplayIndex.adjacent(day,in:knownDays,step:-1)==nil)
+                    Spacer(minLength:4)
+                    Button("Ngày sau",systemImage:"chevron.right"){jump(1)}.disabled(MemoryReplayIndex.adjacent(day,in:knownDays,step:1)==nil)
+                }.font(.caption)
+                Button("Mở một ngày bất ngờ",systemImage:"shuffle"){
+                    if let key=knownDays.filter({$0 != day}).randomElement(),let next=LifeDate.date(key){date=next;opened=true}
+                }.font(.caption).disabled(!knownDays.contains(where:{$0 != day}))
                 ZStack{
                     Circle().strokeBorder(gold.opacity(0.4),lineWidth:2).frame(width:228,height:228)
                     if let cover=MemorySync.cover(items,entry:archive.entry("period:"+day)),opened{
@@ -45,6 +55,7 @@ struct MemoryPortalView:View{
                     Text(archive.entry("period:"+day)?.body ?? "Chưa có nhật ký ngày này.").font(.body)
                     Button("Đọc / viết story"){target=MemorySync.target(day:day,shots:shots)}
                     Button("Phát hành trình ngày"){playing=true}.disabled(items.isEmpty)
+                    Button("Qua các năm · cùng ngày",systemImage:"clock.arrow.circlepath"){replay=true}.disabled(Set(knownDays.filter{$0.suffix(5)==day.suffix(5)}).count<2)
                     MemoryDNAChips(day:day,shots:items,vault:vault,archive:archive,life:life)
                     ForEach(items){s in Button{target = .photo(s)}label:{DiskImage(url:vault.picture(s),limit:900).scaledToFit().clipShape(RoundedRectangle(cornerRadius:12))}.buttonStyle(.plain)}
                 }
@@ -52,6 +63,10 @@ struct MemoryPortalView:View{
         }.background(night).navigationTitle("Memory Portal").toolbar{Button("Đóng"){dismiss()}}}
         .sheet(item:$target){LifeStorySheet(target:$0,vault:vault,archive:archive)}
         .fullScreenCover(isPresented:$playing){ArchiveSlideshow(shots:items,vault:vault)}
+        .fullScreenCover(isPresented:$replay){MemoryReplay(title:"Ngày này qua các năm",days:knownDays.filter{$0.suffix(5)==day.suffix(5)},shots:shots,vault:vault)}
+    }
+    private func jump(_ step:Int){
+        if let key=MemoryReplayIndex.adjacent(day,in:knownDays,step:step),let next=LifeDate.date(key){date=next}
     }
 }
 struct MemoryThreadsView:View{
@@ -62,13 +77,15 @@ struct MemoryThreadsView:View{
     @State private var title=""
     @State private var selected=Set<String>()
     @State private var active:MemoryThread?
+    @State private var dayQuery=""
     @State private var notice=""
     private var days:[String]{MemorySync.activeDays(shots:shots,stories:archive,life:life).sorted(by:>)}
     var body:some View{
         NavigationStack{List{
             Section("Kết nối ký ức"){
                 TextField("Tên sợi dây",text:$title)
-                ForEach(days,id:\.self){d in Button{if selected.contains(d){selected.remove(d)}else{selected.insert(d)}}label:{HStack{Text(TimelineIndex.label(d));Spacer();Image(systemName:selected.contains(d) ? "checkmark.circle.fill":"circle")}}.buttonStyle(.plain)}
+                TextField("Lọc ngày / năm / tên story",text:$dayQuery)
+                ForEach(days.filter{d in dayQuery.isEmpty || (d+" "+(archive.entry("period:"+d)?.title ?? "")).localizedStandardContains(dayQuery)},id:\.self){d in Button{if selected.contains(d){selected.remove(d)}else{selected.insert(d)}}label:{HStack{Text(TimelineIndex.label(d));Spacer();Image(systemName:selected.contains(d) ? "checkmark.circle.fill":"circle")}}.buttonStyle(.plain)}
                 Button("Tạo liên kết"){do{try life.update{p in var e=p.ecosystem ?? EcosystemData();e.threads.append(MemoryThread(title:title,days:selected));p.ecosystem=e};title="";selected=[]}catch{notice=error.localizedDescription}}.disabled(title.isEmpty || selected.count<2)
             }
             Section("Sợi dây đã lưu"){
@@ -84,13 +101,17 @@ private struct ThreadDetail:View{
     @ObservedObject private var archive=StoryArchive.shared
     @Environment(\.dismiss) private var dismiss
     @State private var target:StoryTarget?
+    @State private var replay=false
     var body:some View{
         NavigationStack{ScrollView{VStack(alignment:.leading,spacing:12){
+            Button("Phát lại toàn bộ sợi dây",systemImage:"play.rectangle.fill"){replay=true}.buttonStyle(.borderedProminent)
+            Text("\(thread.days.count) ngày liên kết · phát ảnh, câu chuyện và lưu phim ảnh đại diện").font(.caption).foregroundStyle(.secondary)
             ForEach(thread.days.sorted(),id:\.self){d in HStack{
                 VineRail(level:0,theme:.emerald,growth:VineGrowth(days:90)).frame(width:35,height:90)
                 Button{target=MemorySync.target(day:d,shots:shots)}label:{VStack(alignment:.leading){Text(TimelineIndex.label(d)).font(.headline);Text(archive.entry("period:"+d)?.title ?? "Ký ức").font(.caption)}}.buttonStyle(.plain)
             }}
         }.padding()}.navigationTitle(thread.title).toolbar{Button("Đóng"){dismiss()}}}.sheet(item:$target){LifeStorySheet(target:$0,vault:vault,archive:archive)}
+        .fullScreenCover(isPresented:$replay){MemoryReplay(title:thread.title,days:Array(thread.days),shots:shots,vault:vault)}
     }
 }
 struct CalendarExtras:View{

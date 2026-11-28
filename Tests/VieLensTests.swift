@@ -780,4 +780,15 @@ final class VieLensTests:XCTestCase {
         XCTAssertTrue(TimelineTool.privateVault.matches("bao mat"))
         XCTAssertEqual(TimelineTool.photoReview.group,.organize)
     }
+    func testMemoryReplayNavigationAndRelations(){
+        let days=["2024-03-01","2025-03-01","2025-03-04"]
+        XCTAssertEqual(MemoryReplayIndex.orderedDays(Set(days),newest:true),days.reversed().map{$0})
+        XCTAssertEqual(MemoryReplayIndex.adjacent("2025-03-02",in:days,step:-1),"2025-03-01")
+        XCTAssertEqual(MemoryReplayIndex.adjacent("2025-03-02",in:days,step:1),"2025-03-04")
+        XCTAssertNil(MemoryReplayIndex.adjacent(days[0],in:days,step:-1))
+        let a=Shot(id:UUID(),date:Date(),day:days[0],session:"Hội An",rating:5,tags:"Biển, gia đình",deleted:nil,light:.night,look:.neutral,sourceFile:"original.jpg",enhanced:false,lens:"")
+        let b=Shot(id:UUID(),date:Date(),day:days[1],session:"Hoi An",rating:2,tags:"bien",deleted:nil,light:.natural,look:.neutral,sourceFile:"original.jpg",enhanced:false,lens:"")
+        let c=Shot(id:UUID(),date:Date(),day:days[2],session:"Khác",rating:2,tags:"núi",deleted:nil,light:.natural,look:.neutral,sourceFile:"original.jpg",enhanced:false,lens:"")
+        XCTAssertEqual(MemoryReplayIndex.related(a,shots:[a,b,c]).map(\.id),[b.id])
+    }
 }

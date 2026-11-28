@@ -14,16 +14,27 @@ struct LifePathView:View{
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var target:StoryTarget?
     @State private var newest=false
+    @State private var year="Tất cả"
+    @State private var milestonesOnly=false
+    @State private var replay=false
     private var groups:[TimelineGroup]{
         let days=MemorySync.activeDays(shots:shots,stories:archive,life:life)
         let byDay=Dictionary(grouping:shots,by:\.day)
-        return days.sorted{newest ? $0>$1:$0<$1}.map{TimelineGroup(key:$0,items:byDay[$0] ?? [])}
+        return days.filter{day in (year=="Tất cả" || day.hasPrefix(year)) && (!milestonesOnly || !life.milestones(day).isEmpty)}.sorted{newest ? $0>$1:$0<$1}.map{TimelineGroup(key:$0,items:byDay[$0] ?? [])}
     }
     var body:some View{
         NavigationStack{
             ScrollView{
                 LazyVStack(spacing:0){
                     VStack(alignment:.leading,spacing:5){Text("V I E L E N S  /  J O U R N E Y").font(.caption2.monospaced()).foregroundStyle(gold);Text(mode.rawValue).font(.system(size:35,design:.serif));Text("\(groups.count) ngày đáng nhớ").font(.caption).foregroundStyle(.secondary)}.frame(maxWidth:.infinity,alignment:.leading).padding()
+                    VStack(spacing:10){
+                        HStack{
+                            Picker("Năm",selection:$year){Text("Tất cả").tag("Tất cả");ForEach(Array(Set(MemorySync.activeDays(shots:shots,stories:archive,life:life).map{String($0.prefix(4))})).sorted(by:>),id:\.self){Text($0).tag($0)}}
+                            Toggle("Chỉ cột mốc",isOn:$milestonesOnly).font(.caption)
+                        }
+                        Button("Phát lại hành trình",systemImage:"play.rectangle.fill"){replay=true}.buttonStyle(.borderedProminent).disabled(groups.isEmpty)
+                        Text("\(groups.reduce(0){$0+$1.items.count}) ảnh · \(groups.filter{archive.entry("period:"+$0.key)?.hasContent==true}.count) ngày có story").font(.caption).foregroundStyle(.secondary)
+                    }.padding(12)
                     ForEach(Array(groups.enumerated()),id:\.offset){i,g in
                         GeometryReader{geo in
                             let width=geo.size.width,center=width/2
@@ -56,6 +67,7 @@ struct LifePathView:View{
                     ToolbarItem(placement:.confirmationAction){Button(newest ? "Mới nhất":"Cũ nhất"){newest.toggle()}}
                 }
         }.sheet(item:$target){LifeStorySheet(target:$0,vault:vault,archive:archive)}
+        .fullScreenCover(isPresented:$replay){MemoryReplay(title:mode.rawValue,days:groups.map(\.key),shots:shots,vault:vault)}
     }
 }
 enum StoryPresentation:String,CaseIterable,Codable{

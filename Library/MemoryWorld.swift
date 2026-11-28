@@ -16,6 +16,9 @@ struct MemoryWorld:View{
     @State private var zoom=1.0
     @GestureState private var magnification=1.0
     @State private var selection:TimelineGroup?
+    @State private var replay=false
+    @State private var replayDays:[String]=[]
+    @State private var replayTitle="Hành trình ký ức"
     @State private var story:StoryTarget?
     @State private var offset=CGSize.zero
     @State private var origin=CGSize.zero
@@ -30,6 +33,12 @@ struct MemoryWorld:View{
                 ScrollView(.horizontal,showsIndicators:false){
                     HStack{ForEach(MemoryWorldMode.allCases,id:\.self){m in Button{mode=m;zoom=1;offset = .zero;origin = .zero}label:{Text(m.rawValue).font(.caption.weight(.medium)).padding(10).background(m==mode ? gold.opacity(0.25):.white.opacity(0.06),in:Capsule())}.buttonStyle(.plain)}}
                 }.padding(.horizontal)
+                if !shots.isEmpty{
+                    Button{
+                        replayDays=MemoryReplayIndex.orderedDays(Set(shots.filter{$0.deleted==nil}.map(\.day)))
+                        replayTitle="Chuyến tham quan ký ức";replay=true
+                    }label:{Label("Tham quan ký ức theo ngày",systemImage:"play.rectangle.fill").frame(maxWidth:.infinity)}.buttonStyle(.borderedProminent).padding(.horizontal)
+                }
                 if shots.isEmpty{ContentUnavailableView("Chưa có ký ức",systemImage:"photo.stack")}
                 else if mode == .museum{museum}
                 else if mode == .wall{wall}
@@ -44,6 +53,15 @@ struct MemoryWorld:View{
                 ScrollView{
                     VStack(spacing:12){
                         Text(group.key).font(.system(.largeTitle,design:.serif))
+                        Button("Phát lại chương này",systemImage:"play.circle"){
+                            replayDays=MemoryReplayIndex.orderedDays(Set(group.items.map(\.day)));replayTitle=group.key;replay=true
+                        }.buttonStyle(.borderedProminent)
+                        if let cover=group.items.first{
+                            let related=MemoryReplayIndex.related(cover,shots:shots)
+                            if !related.isEmpty{
+                                Button("Khám phá \(related.count) ảnh liên quan",systemImage:"link"){replayDays=MemoryReplayIndex.orderedDays(Set(related.map(\.day)));replayTitle="Ký ức liên quan";replay=true}.font(.caption)
+                            }
+                        }
                         ForEach(group.items){shot in
                             Button{story = .photo(shot)}label:{
                                 VStack(alignment:.leading){DiskImage(url:vault.picture(shot),limit:900).scaledToFit().clipShape(RoundedRectangle(cornerRadius:13));Text(archive.entry(StoryTarget.photo(shot).id)?.title ?? shot.day).font(.caption)}
@@ -52,8 +70,9 @@ struct MemoryWorld:View{
                     }.padding()
                 }.navigationTitle("Ký ức").toolbar{Button("Đóng"){selection=nil}}
                 .sheet(item:$story){target in StoryReader(target:target,vault:vault,archive:archive)}
+                .fullScreenCover(isPresented:Binding(get:{replay && selection != nil},set:{if !$0{replay=false}})){MemoryReplay(title:replayTitle,days:replayDays,shots:replayTitle=="Ký ức liên quan" ? shots:group.items,vault:vault)}
             }
-        }.onAppear{positions=(try? JSONDecoder().decode([String:WallPosition].self,from:wallData)) ?? [:]}
+        }.fullScreenCover(isPresented:Binding(get:{replay && selection==nil},set:{if !$0{replay=false}})){MemoryReplay(title:replayTitle,days:replayDays,shots:shots,vault:vault)}.onAppear{positions=(try? JSONDecoder().decode([String:WallPosition].self,from:wallData)) ?? [:]}
     }
     private func point(_ index:Int,count:Int,size:CGSize)->CGPoint{
         let n=max(1,count),angle=Double(index)*2*Double.pi/Double(n)-Double.pi/2
