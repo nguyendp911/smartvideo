@@ -30,6 +30,8 @@ struct Timeline: View {
     @State private var showControlCenter=false
     @State private var pendingTool:TimelineTool?
     @State private var showPhotoLab=false
+    @State private var studioTool:TimelineTool?
+    @State private var studioShots:[Shot]=[]
     @State private var labShots:[Shot]=[]
     @AppStorage("timeline.tools.v1") private var toolData=Data()
     private var toolPreferences:Binding<TimelineToolPreferences>{Binding(get:{TimelineToolPreferences.decode(toolData)},set:{if let bytes=try? JSONEncoder().encode($0){toolData=bytes}})}
@@ -152,12 +154,18 @@ struct Timeline: View {
         .fullScreenCover(isPresented:$showControlCenter,onDismiss:{
             if let tool=pendingTool{pendingTool=nil;launchTool(tool)}
         }){
-            TimelineControlCenter(preferences:toolPreferences,available:toolAvailable,open:{tool in pendingTool=tool;showControlCenter=false},selectedCount:chosen.count)
+            TimelineControlCenter(preferences:toolPreferences,available:toolAvailable,open:{tool in pendingTool=tool;showControlCenter=false},selectedCount:chosen.count,photoCount:active.count,cover:(selectedShots.first ?? filtered.first).map{model.vault.thumbnail($0.id)})
         }
         .fullScreenCover(isPresented:$showPhotoLab){
             NavigationStack{
                 CreativeStudio(shots:labShots,vault:model.vault)
                     .toolbar{ToolbarItem(placement:.cancellationAction){Button("Đóng"){showPhotoLab=false}}}
+            }
+        }
+        .fullScreenCover(item:$studioTool){tool in
+            NavigationStack{
+                studioDestination(tool)
+                    .toolbar{ToolbarItem(placement:.cancellationAction){Button("Đóng"){studioTool=nil}}}
             }
         }
         .sheet(isPresented:$showFilters) { filterSheet }
@@ -256,6 +264,8 @@ struct Timeline: View {
     private func toolAvailable(_ tool:TimelineTool)->Bool{
         guard !working else{return false}
         switch tool{
+        case .photoReview,.photoIntelligence,.duplicates,.visualCollections,.atlas,.smartEvents,.collage,.cinema,.privateVault:return !active.isEmpty && scope != .trash
+        case .thenNow:return active.count>=2 && scope != .trash
         case .photoLab:return scope != .trash && (!selectedShots.isEmpty || !filtered.isEmpty)
         case .slideshow:return scope != .trash && !filtered.isEmpty
         case .compare:return scope != .trash && filtered.count>=2
@@ -269,6 +279,12 @@ struct Timeline: View {
         case .photoLab:
             labShots=selectedShots.isEmpty ? Array(filtered.prefix(1)):selectedShots.filter{$0.deleted==nil}
             if !labShots.isEmpty{showPhotoLab=true}
+        case .photoReview,.photoIntelligence,.duplicates,.visualCollections,.atlas,.smartEvents,.collage,.cinema,.thenNow,.privateVault:
+            let chosen=selectedShots.filter{$0.deleted==nil}
+            let visible=filtered.filter{$0.deleted==nil}
+            let input=chosen.isEmpty ? (visible.isEmpty ? active:visible):chosen
+            studioShots=tool == .collage || tool == .cinema || tool == .privateVault || tool == .thenNow ? Array(input.prefix(60)):input
+            studioTool=tool
         case .signature:showSignature=true
         case .gardens:showGardens=true
         case .portal:showPortal=true
@@ -302,6 +318,21 @@ struct Timeline: View {
         case .compare:showAlbums=false;clearSelection();compare=true
         case .backup:transfer = .backup;pickFolder=true
         case .restore:transfer = .restore;pickFolder=true
+        }
+    }
+    @ViewBuilder private func studioDestination(_ tool:TimelineTool)->some View{
+        switch tool{
+        case .photoReview:StudioPhotoReview(shots:studioShots,vault:model.vault)
+        case .photoIntelligence:SignatureIntelligence(shots:studioShots,vault:model.vault)
+        case .duplicates:DuplicateReview(model:model)
+        case .visualCollections:VisualCollections(shots:studioShots,vault:model.vault)
+        case .atlas:SignatureAtlas(shots:studioShots,vault:model.vault)
+        case .smartEvents:SmartEventsView(shots:studioShots,vault:model.vault)
+        case .collage:CollageStudio(shots:studioShots,vault:model.vault)
+        case .cinema:MemoryCinema(shots:studioShots,vault:model.vault)
+        case .thenNow:ThenNowView(shots:studioShots,vault:model.vault)
+        case .privateVault:EncryptedMemoryVault(shots:studioShots,vault:model.vault)
+        default:EmptyView()
         }
     }
     private var quickTools:some View{

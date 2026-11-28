@@ -614,7 +614,7 @@ final class VieLensTests:XCTestCase {
     }
     func testTimelineToolCatalogAndPreferences()throws{
         XCTAssertEqual(Set(TimelineTool.allCases.map(\.id)).count,TimelineTool.allCases.count)
-        XCTAssertEqual(TimelineTool.allCases.count,34)
+        XCTAssertEqual(TimelineTool.allCases.count,44)
         XCTAssertTrue(TimelineTool.photoLab.matches("hau ky"))
         XCTAssertTrue(TimelineTool.jump.matches("di den thang"))
         XCTAssertTrue(TimelineTool.backup.matches("backup"))
@@ -772,5 +772,12 @@ final class VieLensTests:XCTestCase {
         let h=try XCTUnwrap(StudioHistogram.analyze(cg))
         XCTAssertEqual(h.red[63],128*128);XCTAssertEqual(h.green[0],128*128)
         XCTAssertEqual(h.nearWhite,1,accuracy:0.0001)
+    }
+    func testStudioToolsDiscovery(){
+        XCTAssertEqual(Set(TimelineTool.featured).count,6)
+        XCTAssertTrue(TimelineTool.photoReview.matches("tuyen chon"))
+        XCTAssertTrue(TimelineTool.duplicates.matches("don anh trung"))
+        XCTAssertTrue(TimelineTool.privateVault.matches("bao mat"))
+        XCTAssertEqual(TimelineTool.photoReview.group,.organize)
     }
 }
