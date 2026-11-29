@@ -791,4 +791,17 @@ final class VieLensTests:XCTestCase {
         let c=Shot(id:UUID(),date:Date(),day:days[2],session:"Khác",rating:2,tags:"núi",deleted:nil,light:.natural,look:.neutral,sourceFile:"original.jpg",enhanced:false,lens:"")
         XCTAssertEqual(MemoryReplayIndex.related(a,shots:[a,b,c]).map(\.id),[b.id])
     }
+    func testSeasonalCalendarAndOriginalGeometry()throws{
+        let d=try XCTUnwrap(LifeDate.date("2027-02-06"))
+        let cells=SeasonalDates.monthDays(d)
+        XCTAssertEqual(cells.count,42)
+        XCTAssertEqual(cells.compactMap{$0}.count,28)
+        XCTAssertEqual(cells.first.flatMap{$0}.map{LifeDate.key($0)},"2027-02-01")
+        XCTAssertEqual(Set(SeasonArt.allCases.map(\.hash)).count,5)
+        for art in SeasonArt.allCases{
+            XCTAssertLessThan(art.calendarBottom,art.photoStart)
+            XCTAssertLessThan(art.photoStart,art.artworkEnd)
+        }
+        XCTAssertThrowsError(try SeasonAssetPack(version:1,images:[:]).validate())
+    }
 }

@@ -57,6 +57,7 @@ struct Timeline: View {
     @State private var collectionStory:StoryTarget?
     @Environment(\.dismiss) private var dismiss
     @AppStorage("timeline.presentation.v2") private var presentationValue=TimelinePresentation.tree.rawValue
+    private var seasonalActive:Bool{presentation == .seasonal && !showAlbums && !selecting && !compare && scope != .trash}
     private var presentation:TimelinePresentation{TimelinePresentation(rawValue:presentationValue) ?? .tree}
     @AppStorage("timeline.layout") private var layoutValue = GalleryLayout.editorial.rawValue
     @AppStorage("timeline.spacing") private var photoSpacing=5.0
@@ -125,11 +126,11 @@ struct Timeline: View {
     var body: some View {
         NavigationStack {
             VStack(spacing:0) {
-                top
-                controls
+                if seasonalActive{seasonalBar}else{top;controls}
                 if working { ProgressView(importStatus.isEmpty ? "Đang xử lý…" : importStatus).padding(8).frame(maxWidth:.infinity) }
                 if selecting || compare { selectionBar }
-                if showAlbums { albumPage }
+                if seasonalActive{SeasonalTimeline(shots:filtered,vault:model.vault,initialDay:period.count==10 ? period:initialDay,open:{selection=$0},play:{slideShots=$0;slideshow=true})}
+                else if showAlbums { albumPage }
                 else if filtered.isEmpty && (presentation != .tree || selecting || compare || scope == .trash || (hasFilters && journalDays.isEmpty)) { emptyPage }
                 else if selecting || compare || scope == .trash || presentation == .gallery {gallery}
                 else if presentation == .tree{
@@ -249,6 +250,21 @@ struct Timeline: View {
             Button("Đóng") { model.message=nil }
         } message: { Text(model.message ?? "") }
     }
+    private var seasonalBar:some View{
+        HStack(spacing:10){
+            Button{dismiss()}label:{Image(systemName:"camera").frame(width:38,height:40)}.accessibilityLabel("Máy ảnh")
+            Text("VieLens").font(.system(.title3,design:.serif)).foregroundStyle(gold)
+            Spacer(minLength:0)
+            Menu{
+                ForEach(TimelinePresentation.allCases,id:\.self){m in Button(m.rawValue,systemImage:m.icon){presentationValue=m.rawValue}}
+                Button("Lịch nhật ký đầy đủ",systemImage:"calendar"){showCalendar=true}
+                Button("Album",systemImage:"rectangle.stack"){showAlbums=true}
+                Button("Chọn nhiều ảnh",systemImage:"checkmark.circle"){selecting=true}
+            }label:{Image(systemName:"rectangle.stack").frame(width:38,height:40)}.accessibilityLabel("Chế độ Timeline")
+            Button{showFilters=true}label:{Image(systemName:"line.3.horizontal.decrease").frame(width:38,height:40)}.accessibilityLabel("Bộ lọc")
+            Button{pendingTool=nil;showControlCenter=true}label:{Image(systemName:"square.grid.2x2").frame(width:38,height:40)}.accessibilityLabel("Công cụ")
+        }.padding(.horizontal,10).background(Color.black)
+    }
     private var top: some View {
         HStack(alignment:.center,spacing:12) {
             VStack(alignment:.leading,spacing:3) {
@@ -310,7 +326,7 @@ struct Timeline: View {
         case .designer:showDesigner=true
         case .jump:showJump=true
         case .importPhotos:importing=true
-        case .calendar:showCalendar=true
+        case .calendar:clearSelection();showAlbums=false;presentationValue=TimelinePresentation.seasonal.rawValue
         case .anniversary:resetFilters();anniversary=TimelineIndex.todaySuffix();scale = .day;showAlbums=false
         case .tree:clearSelection();showAlbums=false;presentationValue=TimelinePresentation.tree.rawValue
         case .slides:clearSelection();showAlbums=false;presentationValue=TimelinePresentation.slides.rawValue

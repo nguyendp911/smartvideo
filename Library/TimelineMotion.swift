@@ -4,9 +4,9 @@ import AVFoundation
 import UniformTypeIdentifiers
 
 enum TimelinePresentation:String,CaseIterable {
-    case tree="Cây thời gian",slides="Slide ký ức",gallery="Thư viện"
+    case tree="Cây thời gian",slides="Slide ký ức",gallery="Thư viện",seasonal="Lịch ảnh Tết"
     var icon:String {
-        switch self{case .tree:return "point.topleft.down.to.point.bottomright.curvepath";case .slides:return "rectangle.on.rectangle";case .gallery:return "square.grid.3x3"}
+        switch self{case .tree:return "point.topleft.down.to.point.bottomright.curvepath";case .slides:return "rectangle.on.rectangle";case .gallery:return "square.grid.3x3";case .seasonal:return "calendar"}
     }
 }
 enum StoryEffect:String,CaseIterable {
