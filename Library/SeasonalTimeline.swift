@@ -55,7 +55,14 @@ struct SeasonAssetPack:Codable{
     private let root=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("LivingSeasons",isDirectory:true)
     private var file:URL{root.appendingPathComponent("originals.json")}
     private init(){
-        if let data=try? Data(contentsOf:file),let p=try? JSONDecoder().decode(SeasonAssetPack.self,from:data),(try? p.validate()) != nil{pack=p;ready=true}
+        var originals:[String:Data]=[:]
+        for art in SeasonArt.allCases{
+            if let url=Bundle.main.url(forResource:"season_"+art.rawValue,withExtension:"png",subdirectory:"LivingSeasons"),
+               let data=try? Data(contentsOf:url){originals[art.rawValue]=data}
+        }
+        let bundled=SeasonAssetPack(version:1,images:originals)
+        if (try? bundled.validate()) != nil{pack=bundled;ready=true}
+        else if let data=try? Data(contentsOf:file),let p=try? JSONDecoder().decode(SeasonAssetPack.self,from:data),(try? p.validate()) != nil{pack=p;ready=true}
         else if let url=Bundle.main.url(forResource:"VieLens_Living_Seasons",withExtension:"json"),let data=try? Data(contentsOf:url),let p=try? JSONDecoder().decode(SeasonAssetPack.self,from:data),(try? p.validate()) != nil{pack=p;ready=true}
     }
     func install(_ data:Data)throws{

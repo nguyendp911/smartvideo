@@ -119,3 +119,6 @@ Upgrade existing Memory World, Portal, Threads, Journey and River with shared Me
 
 ## Living Seasons 17.8
 Calendar-on-original-paper with photo swipe beneath the genuine PNG alpha edge, thumbnail filmstrip, day selection, month navigation and five themes. No generated replacement graphics. Import VieLens_Living_Seasons.json once (exact five source PNGs, SHA-256 checked, 1254x1254, atomic protected storage); app also accepts the same pack as a bundled resource if supplied. Four transparent originals overlap the photo; opaque Mai Vang retains the original upper artwork and places photo below edge. Classic timeline and full journal calendar remain available. Dates Gregorian; no unverified lunar labels. Physical device appearance and calendar readability need validation. The original images are supplied as a separate pack, not embedded in this commit.
+
+## 17.8.1 Bundled Living Seasons
+All five original user PNGs are included byte-for-byte in the LivingSeasons folder resource. The bundled originals are loaded first and verified against the existing SHA-256 manifest. No import is required on a fresh install. Previous import remains available as recovery. No image resampling or re-encoding.
