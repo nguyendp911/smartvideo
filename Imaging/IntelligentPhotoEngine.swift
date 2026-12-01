@@ -9,6 +9,7 @@ struct PhotoSettings: Equatable, Codable {
     var exposure = 0.0
     var midtone:Double?=nil
     var adaptiveTone:AdaptiveTone?=nil
+    var premiumGrade:PremiumGrade?=nil
     var autoRegions:[AutoRegionEdit]?=nil
     var contrast = 1.0
     var saturation = 1.0
@@ -36,7 +37,7 @@ struct PhotoSettings: Equatable, Codable {
     func scaled(_ strength: Double) -> Self {
         let t = min(1, max(0, strength))
         var s = self
-        s.exposure *= t; s.midtone=midtone.map{$0*t}; s.adaptiveTone=adaptiveTone.map{$0.scaled(t)}; s.autoRegions=autoRegions.map{$0.map{$0.scaled(t)}}; s.contrast = 1 + (contrast - 1) * t
+        s.exposure *= t; s.midtone=midtone.map{$0*t}; s.adaptiveTone=adaptiveTone.map{$0.scaled(t)}; s.premiumGrade=premiumGrade.map{$0.scaled(t)}; s.autoRegions=autoRegions.map{$0.map{$0.scaled(t)}}; s.contrast = 1 + (contrast - 1) * t
         s.saturation = 1 + (saturation - 1) * t
         s.warmth *= t; s.tint *= t; s.shadows *= t; s.highlights *= t
         s.vibrance *= t; s.noise *= t; s.sharpness *= t
@@ -205,7 +206,7 @@ enum IntelligentPhotoEngine {
             let lit = base.applyingFilter("CIExposureAdjust",parameters:[kCIInputEVKey:face.exposure*strength])
             out = lit.applyingFilter("CIBlendWithMask",parameters:[kCIInputBackgroundImageKey:out,kCIInputMaskImageKey:mask])
         }
-        return AdaptiveAutoEngine.applyRegions(out,s.autoRegions ?? []).cropped(to:bounds)
+        return PremiumColorStudio.apply(AdaptiveAutoEngine.applyRegions(out,s.autoRegions ?? []),s.premiumGrade).cropped(to:bounds)
     }
 
     static func acceptable(before a: PhotoMetrics, after b: PhotoMetrics, night: Bool) -> Bool {
@@ -276,7 +277,7 @@ enum IntelligentPhotoEngine {
         let adaptive=AdaptiveAutoEngine.profiles(a,night:night,portrait:portrait,sunset:sunset).map{p -> PhotoSettings in var s=PhotoSettings();s.adaptiveTone=p;s.sharpness=a.detail>0.015 ? 0.16:0;return s}
         return adaptive+[polished,tone,clean,gamma,exposure,base,colorOnly].flatMap{ s in [1.0,0.72,0.42].map{s.scaled($0)}}
     }
-    static func analyze(_ data: Data) throws -> PhotoPlan {
+    static func analyze(_ data: Data, preset:PremiumLook?=nil) throws -> PhotoPlan {
         let source=resize(try image(data),limit:640)
         let cg=try cgImage(source),before=try metrics(cg)
         let detect=VNDetectFaceRectanglesRequest(),classify=VNClassifyImageRequest()
@@ -337,10 +338,11 @@ enum IntelligentPhotoEngine {
             if acceptable(before:before,after:after,night:darkScene),delta>=0.009,regionalDelta>=0.004,
                loss(after,reference:before,night:darkScene,portrait:portrait)<=loss(global.after,reference:before,night:darkScene,portrait:portrait)+0.012 {
                 let summary=global.summary+edits.map{$0.kind == .sky ? "Tối ưu riêng bầu trời":"Cân sáng riêng chủ thể"}
-                return PhotoPlan(settings:s,faces:global.faces,scene:scene,before:before,after:after,summary:summary,accepted:true,pixelChange:delta)
+                let refined=PhotoPlan(settings:s,faces:global.faces,scene:scene,before:before,after:after,summary:summary,accepted:true,pixelChange:delta)
+                return PremiumColorStudio.choose(source,plan:refined,requested:preset)
             }
         }
-        return global
+        return PremiumColorStudio.choose(source,plan:global,requested:preset)
     }
 
     static func processed(_ im:CIImage,settings:PhotoSettings,faces:[FaceAdjustment],strength:Double)throws->CIImage {

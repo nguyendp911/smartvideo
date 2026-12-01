@@ -36,3 +36,6 @@
 - Adaptive luminance curve with independent shadow lift, highlight shoulder and chroma/gamut preservation; scene-conditioned candidates and actual RGB scoring. High-key scene targets retained.
 - Automatically detect sky and foreground, measure the masked regions and refine only if the output passes the quality gate. Low-confidence/empty masks are skipped. Small source-specific masks are held with the edit recipe for consistent preview/export; excluded from learned style storage.
 - Tests for adaptive tone, highlight protection and local masks. No new manual tool surface.
+
+## 4.1 — Premium Adaptive Collection
+Ten distinct authored 33³ sRGB 3D LUTs, with nonlinear tonal response, split toning, selective blue/green color and heuristic warm-tone/skin protection. Auto Pro first optimizes exposure and semantic regions, then evaluates the recommended or chosen look at multiple strengths and keeps a technically safe result. Thumbnails render the actual imported photo with each look at full strength; final output adapts strength to the image. Monochrome is explicit only. No external preset assets or pretrained aesthetic model; subjective quality still requires review on real photographs.

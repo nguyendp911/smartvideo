@@ -16,6 +16,8 @@ struct PhotoStudio: View {
     @State private var plan: PhotoPlan?
     @State private var settings = PhotoSettings()
     @State private var strength = 1.0
+    @State private var requestedLook:PremiumLook?
+    @State private var lookThumbnails:[PremiumLook:UIImage]=[:]
     @State private var localFaces = true
     @State private var compare = false
     @State private var busy = false
@@ -144,7 +146,7 @@ struct PhotoStudio: View {
         .task(id:referenceItem){await matchReference()}
         .task(id:selection) {
             guard let selection else { return }
-            let token=UUID(); revision=token; busy=true; source=nil; original=nil; preview=nil; plan=nil; output=nil; error=""; settings=PhotoSettings(); undo=[]; strength=1; localFaces=true; compare=false; tab="AI"; referenceItem=nil; healingMode=false; removalMode=false; healSource=nil; neural=false; previewFailed=false
+            let token=UUID(); revision=token; busy=true; source=nil; original=nil; preview=nil; requestedLook=nil; lookThumbnails=[:]; plan=nil; output=nil; error=""; settings=PhotoSettings(); undo=[]; strength=1; localFaces=true; compare=false; tab="AI"; referenceItem=nil; healingMode=false; removalMode=false; healSource=nil; neural=false; previewFailed=false
             do {
                 guard let data=try await selection.loadTransferable(type:Data.self) else { throw PhotoEngineError.invalid }
                 let result=try await Task.detached(priority:.userInitiated) { try IntelligentPhotoEngine.preview(data,settings:PhotoSettings(),faces:[],strength:1) }.value
@@ -152,6 +154,11 @@ struct PhotoStudio: View {
                 source=data; original=result; preview=result; busy=false; revision=UUID()
                 await auto()
             } catch { if revision==token && !Task.isCancelled { self.error=error.localizedDescription; busy=false } }
+        }
+        .task(id:original.map{ObjectIdentifier($0)}) {
+            guard let image=original else{return}
+            let results=await Task.detached(priority:.utility){PremiumColorStudio.thumbnails(image)}.value
+            if !Task.isCancelled,original === image{lookThumbnails=results}
         }
         .onChange(of:format) { _,_ in output=nil }
         .onChange(of:size) { _,_ in output=nil }
@@ -188,6 +195,32 @@ struct PhotoStudio: View {
             Button { Task { await auto() } } label: {
                 HStack { Image(systemName:"wand.and.stars"); Text("AI Auto Pro").fontWeight(.semibold); Spacer(); Image(systemName:"arrow.right") }.padding(12).foregroundStyle(.black).background(accent,in:RoundedRectangle(cornerRadius:12))
             }.disabled(busy)
+            Text("PREMIUM COLLECTION").font(.caption.weight(.semibold)).tracking(1.5).foregroundStyle(accent)
+            ScrollView(.horizontal,showsIndicators:false){
+                HStack(spacing:10){
+                    Button{requestedLook=nil;Task{await auto()}}label:{
+                        VStack(alignment:.leading,spacing:5){
+                            ZStack{RoundedRectangle(cornerRadius:9).fill(accent.opacity(0.18));Image(systemName:"wand.and.stars").font(.title2).foregroundStyle(accent)}.frame(width:102,height:75)
+                            Text("AI tự chọn").font(.caption.weight(.semibold))
+                        }.foregroundStyle(requestedLook==nil ? accent:Color.white)
+                    }.buttonStyle(.plain)
+                    ForEach(PremiumLook.allCases){look in
+                        Button{requestedLook=look;Task{await auto()}}label:{
+                            VStack(alignment:.leading,spacing:5){
+                                ZStack{
+                                    RoundedRectangle(cornerRadius:9).fill(Color.white.opacity(0.08))
+                                    if let thumbnail=lookThumbnails[look]{Image(uiImage:thumbnail).resizable().scaledToFill()}
+                                    else{ProgressView().controlSize(.small)}
+                                }.frame(width:102,height:75).clipShape(RoundedRectangle(cornerRadius:9)).overlay(RoundedRectangle(cornerRadius:9).stroke(requestedLook==look ? accent:Color.clear,lineWidth:2))
+                                Text(look.title).font(.caption.weight(.semibold)).lineLimit(1)
+                            }.foregroundStyle(requestedLook==look ? accent:Color.white)
+                        }.buttonStyle(.plain).accessibilityLabel(look.title+", "+look.subtitle)
+                    }
+                }
+            }.disabled(busy)
+            if let look=requestedLook{Text(look.subtitle).font(.caption).foregroundStyle(.secondary)}
+            if let grade=settings.premiumGrade {Text("Đang áp dụng: "+grade.look.title+" · "+grade.amount.formatted(.percent.precision(.fractionLength(0)))).font(.caption.weight(.medium)).foregroundStyle(accent)}
+            else if requestedLook != nil && !busy{Text("Preset chưa vượt kiểm tra chất lượng trên ảnh này.").font(.caption).foregroundStyle(.orange)}
             control("Cường độ",value:$strength,range:0...1)
             if let plan {
                 HStack { Text(plan.scene).font(.subheadline.weight(.medium)); Spacer(); Label(plan.accepted ? "Đã chỉnh ảnh" : "Không có đề xuất tốt hơn",systemImage:plan.accepted ? "checkmark.shield" : "shield").font(.caption).foregroundStyle(accent) }
@@ -286,10 +319,10 @@ struct PhotoStudio: View {
     }
     @MainActor private func auto() async {
         guard let source,!busy else { return }
-        let token=revision; busy=true; error=""
+        let token=revision,look=requestedLook; busy=true; error=""
         do {
             let result=try await Task.detached(priority:.userInitiated) {
-                let plan=try IntelligentPhotoEngine.analyze(source)
+                let plan=try IntelligentPhotoEngine.analyze(source,preset:look)
                 let rendered=try IntelligentPhotoEngine.preview(source,settings:plan.settings,faces:plan.faces,strength:1)
                 return (plan,rendered)
             }.value
