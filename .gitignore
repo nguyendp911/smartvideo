@@ -6,3 +6,6 @@ Assets.xcassets/AppIcon.appiconset/Icon.png
 
 NeuralAssets/RealESRGAN.mlmodelc/
 NeuralAssets/LICENSE.txt
+
+NeuralAssets/SkySegSmall.mlmodelc/
+NeuralAssets/LaMa.mlmodelc/

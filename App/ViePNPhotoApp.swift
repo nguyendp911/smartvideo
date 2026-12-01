@@ -29,6 +29,8 @@ struct PhotoStudio: View {
     @State private var batch=false
     @State private var referenceItem:PhotosPickerItem?
     @State private var healingMode=false
+    @State private var removalMode=false
+    @State private var removalRadius=0.05
     @State private var healSource:CGPoint?
     @State private var healRadius=0.025
     @State private var neural=false
@@ -56,10 +58,14 @@ struct PhotoStudio: View {
                             let fitted=CGSize(width:image.size.width*scale,height:image.size.height*scale)
                             Image(uiImage:image).resizable().frame(width:fitted.width,height:fitted.height)
                                 .overlay {
-                                    if healingMode && !compare {
+                                    if (healingMode || removalMode) && !compare {
                                         Color.clear.contentShape(Rectangle()).gesture(SpatialTapGesture().onEnded { value in
                                             guard fitted.width>0,fitted.height>0,settings.straighten==0,settings.cropRatio==0,!busy,!rendering,!previewFailed,!exporting else{return}
                                             let p=CGPoint(x:min(1,max(0,value.location.x/fitted.width)),y:1-min(1,max(0,value.location.y/fitted.height)))
+                                            if removalMode {
+                                                guard settings.removal.count<12 else {error="Tối đa 12 vùng xóa mỗi ảnh.";return}
+                                                remember();settings.removal.append(RemovalSpot(x:Double(p.x),y:Double(p.y),radius:removalRadius));return
+                                            }
                                             if let a=healSource {
                                                 guard settings.healing.count<40 else {error="Tối đa 40 điểm sửa.";return}
                                                 remember();settings.healing.append(HealingPoint(sx:Double(a.x),sy:Double(a.y),tx:Double(p.x),ty:Double(p.y),radius:healRadius));healSource=nil
@@ -88,7 +94,7 @@ struct PhotoStudio: View {
                     }.padding(12)
                     ScrollView(.horizontal,showsIndicators:false) { HStack(spacing:8) {
                         ForEach(["AI","Ánh sáng","Màu","Chi tiết","Vùng AI","Bố cục","Xuất"],id:\.self) { item in
-                            Button(item){tab=item;healingMode=false;healSource=nil}.font(.subheadline).padding(9).background(tab==item ? accent.opacity(0.2):Color.white.opacity(0.06),in:Capsule()).foregroundStyle(tab==item ? accent:Color.white)
+                            Button(item){tab=item;healingMode=false;removalMode=false;healSource=nil}.font(.subheadline).padding(9).background(tab==item ? accent.opacity(0.2):Color.white.opacity(0.06),in:Capsule()).foregroundStyle(tab==item ? accent:Color.white)
                         }
                     }.padding(.horizontal,12) }
                     ScrollView {
@@ -112,10 +118,15 @@ struct PhotoStudio: View {
                                 control("Độ nét",value:$settings.sharpness,range:0...1)
                                 control("Giảm mờ sương (tương phản)",value:$settings.dehaze,range:0...1)
                                 control("Làm dịu chi tiết khuôn mặt",value:$settings.portraitSoftness,range:0...1)
+                                Toggle("Xóa vật thể AI · LaMa",isOn:$removalMode).disabled(!NeuralRegionEngine.available("LaMa") || settings.cropRatio != 0 || settings.straighten != 0)
+                                .onChange(of:removalMode){_,on in if on{healingMode=false;healSource=nil}}
+                                if removalMode {Text("Chọn bán kính, chạm vào vật thể để AI lấp vùng ảnh.").font(.caption);control("Bán kính xóa",value:$removalRadius,range:0.01...0.18)}
+                                if !settings.removal.isEmpty {Button("Bỏ tất cả vùng xóa AI"){remember();settings.removal=[]}}
                                 Toggle("Sửa điểm bằng vùng ảnh nguồn",isOn:$healingMode).disabled(settings.cropRatio != 0 || settings.straighten != 0)
+                                    .onChange(of:healingMode){_,on in if on{removalMode=false}}
                                 if healingMode { Text(healSource == nil ? "Chạm vùng ảnh sạch làm nguồn":"Chạm điểm cần sửa").font(.caption);control("Bán kính",value:$healRadius,range:0.01...0.08) }
                                 if !settings.healing.isEmpty { Button("Xóa các điểm sửa"){remember();settings.healing=[];healSource=nil} }
-                                Text("Khử nhiễu và tăng nét Core Image; sửa điểm bằng sao chép mềm, không phải xóa vật thể sinh ảnh.").font(.caption).foregroundStyle(.secondary)
+                                Text("LaMa sinh nội dung trong vùng chọn; sửa điểm nguồn là sao chép mềm. Hai công cụ độc lập.").font(.caption).foregroundStyle(.secondary)
                             }
                             if tab == "Vùng AI" { regionPanel }
                             if tab == "Bố cục" { compositionPanel }
@@ -131,7 +142,7 @@ struct PhotoStudio: View {
         .task(id:referenceItem){await matchReference()}
         .task(id:selection) {
             guard let selection else { return }
-            let token=UUID(); revision=token; busy=true; source=nil; original=nil; preview=nil; plan=nil; output=nil; error=""; settings=PhotoSettings(); undo=[]; strength=1; localFaces=true; compare=false; tab="AI"; referenceItem=nil; healingMode=false; healSource=nil; neural=false; previewFailed=false
+            let token=UUID(); revision=token; busy=true; source=nil; original=nil; preview=nil; plan=nil; output=nil; error=""; settings=PhotoSettings(); undo=[]; strength=1; localFaces=true; compare=false; tab="AI"; referenceItem=nil; healingMode=false; removalMode=false; healSource=nil; neural=false; previewFailed=false
             do {
                 guard let data=try await selection.loadTransferable(type:Data.self) else { throw PhotoEngineError.invalid }
                 let result=try await Task.detached(priority:.userInitiated) { try IntelligentPhotoEngine.preview(data,settings:PhotoSettings(),faces:[],strength:1) }.value
@@ -207,7 +218,15 @@ struct PhotoStudio: View {
             control("Nâng sáng chủ thể",value:$settings.subjectEV,range:-0.5...0.8)
             control("Làm mờ hậu cảnh",value:$settings.backgroundBlur,range:0...1)
             control("Màu hậu cảnh",value:$settings.backgroundSat,range:0...1.5)
-            Button("Đặt lại vùng"){remember();settings.subjectEV=0;settings.backgroundBlur=0;settings.backgroundSat=1}
+            if NeuralRegionEngine.available("SkySegSmall"){
+                Text("Bầu trời · SkySegSmall").font(.headline)
+                control("Sáng tối bầu trời",value:$settings.skyEV,range:-1...1)
+                control("Màu bầu trời",value:$settings.skySat,range:0...1.5)
+            }
+            Text("Chi tiết chân dung · Vision Landmarks").font(.headline)
+            control("Ánh sáng mắt",value:$settings.eyeLight,range:0...1)
+            control("Màu môi",value:$settings.lipColor,range:-1...1)
+            Button("Đặt lại vùng"){remember();settings.subjectEV=0;settings.backgroundBlur=0;settings.backgroundSat=1;settings.skyEV=0;settings.skySat=1;settings.eyeLight=0;settings.lipColor=0}
             Text("Apple Vision tách tiền cảnh; không có chủ thể thì báo lỗi thay vì sửa toàn ảnh.").font(.caption).foregroundStyle(.secondary)
         }
     }

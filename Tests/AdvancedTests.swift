@@ -23,6 +23,20 @@ final class AdvancedTests:XCTestCase {
         let p=PhotoPlan(settings:PhotoSettings(),faces:[],scene:"Test",before:m,after:m,summary:[],accepted:true)
         XCTAssertNil(PersonalStyle.suggest(plan:p,examples:[]))
     }
+    func testSkyModelBundledAndPredicts() throws {
+        XCTAssertTrue(NeuralRegionEngine.available("SkySegSmall"))
+        let im=CIImage(color:CIColor(red:0.2,green:0.6,blue:0.9)).cropped(to:CGRect(x:0,y:0,width:120,height:80))
+        let mask=try NeuralRegionEngine.skyMask(im)
+        XCTAssertEqual(mask.extent,im.extent)
+        _ = try IntelligentPhotoEngine.cgImage(mask)
+    }
+    func testLaMaBundledContract() throws {
+        XCTAssertTrue(NeuralRegionEngine.available("LaMa"))
+        let model=try NeuralRegionEngine.model("LaMa")
+        XCTAssertEqual(model.modelDescription.inputDescriptionsByName["image"]?.imageConstraint?.pixelsWide,800)
+        XCTAssertEqual(model.modelDescription.inputDescriptionsByName["mask"]?.imageConstraint?.pixelsWide,800)
+        XCTAssertEqual(model.modelDescription.outputDescriptionsByName["output"]?.imageConstraint?.pixelsWide,800)
+    }
     func testModelBundledAndPredicts() throws {
         XCTAssertTrue(NeuralRestoration.available)
         let cg=try IntelligentPhotoEngine.cgImage(CIImage(color:CIColor(red:0.4,green:0.5,blue:0.6)).cropped(to:CGRect(x:0,y:0,width:24,height:20)))

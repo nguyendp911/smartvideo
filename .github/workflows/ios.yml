@@ -8,7 +8,7 @@ permissions:
 jobs:
   build:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Generate project and app icon
@@ -26,6 +26,8 @@ jobs:
           test "$( /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist" )" = com.nguyendp911.smartvideo
           lipo "$APP/ViePNPhoto" -verify_arch arm64
           test -d "$APP/NeuralAssets/RealESRGAN.mlmodelc"
+          test -d "$APP/NeuralAssets/SkySegSmall.mlmodelc"
+          test -d "$APP/NeuralAssets/LaMa.mlmodelc"
           if codesign -d "$APP/ViePNPhoto" >/dev/null 2>&1; then codesign --remove-signature "$APP/ViePNPhoto"; fi
           mkdir Payload
           ditto "$APP" Payload/ViePNPhoto.app
@@ -41,7 +43,7 @@ jobs:
           if-no-files-found: error
   tests:
     runs-on: macos-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - name: Test on iPhone simulator

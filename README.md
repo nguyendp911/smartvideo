@@ -20,3 +20,8 @@
 
 ## 3.0 — Full resolution restoration
 - Removed fixed 1024 px input side cap. 1x restoration, 2x and 4x super-resolution using the same real 4x network with box averaging per tile for lower factors. Context padding expanded. Final output budget 16–64 MP by physical memory; not a guarantee against iOS jetsam. No silent input downsampling.
+
+## 3.1 — Semantic sky and generative repair
+- SkySegSmall model with pinned weights, sky-only exposure and saturation. Vision landmarks for eyes and lips (not skin/hair segmentation).
+- LaMa Core ML 800x800 image + mask inpainting; localized tap-to-remove circular masks, feathered ROI and full-resolution compositing. Up to 12 regions per image. Preview and export use same pipeline, outputs can differ at different resolution.
+- CI verifies SHA256, compiles and bundles both new models. Large IPA; runtime validation pending. Still no hair/skin-specific network, face restoration, outpainting or RAW/HDR export.

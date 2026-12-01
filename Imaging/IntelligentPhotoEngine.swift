@@ -24,6 +24,11 @@ struct PhotoSettings: Equatable, Codable {
     var straighten = 0.0
     var cropRatio = 0.0
     var healing: [HealingPoint] = []
+    var removal:[RemovalSpot]=[]
+    var skyEV=0.0
+    var skySat=1.0
+    var eyeLight=0.0
+    var lipColor=0.0
 
     func scaled(_ strength: Double) -> Self {
         let t = min(1, max(0, strength))
@@ -32,7 +37,7 @@ struct PhotoSettings: Equatable, Codable {
         s.saturation = 1 + (saturation - 1) * t
         s.warmth *= t; s.tint *= t; s.shadows *= t; s.highlights *= t
         s.vibrance *= t; s.noise *= t; s.sharpness *= t
-        s.subjectEV *= t; s.backgroundBlur *= t; s.backgroundSat = 1+(backgroundSat-1)*t; s.dehaze *= t; s.portraitSoftness *= t
+        s.subjectEV *= t; s.backgroundBlur *= t; s.backgroundSat = 1+(backgroundSat-1)*t; s.dehaze *= t; s.portraitSoftness *= t; s.skyEV *= t; s.skySat=1+(skySat-1)*t; s.eyeLight *= t; s.lipColor *= t
         return s
     }
 }
@@ -246,11 +251,14 @@ enum IntelligentPhotoEngine {
 
     static func processed(_ im:CIImage,settings:PhotoSettings,faces:[FaceAdjustment],strength:Double)throws->CIImage {
         let s=settings.scaled(strength)
-        let healed=AdvancedPhotoEngine.healing(im,points:settings.healing)
+        let removed=try NeuralRegionEngine.erase(im,spots:settings.removal)
+        let healed=AdvancedPhotoEngine.healing(removed,points:settings.healing)
         var out=apply(healed,settings:settings,faces:faces,strength:strength)
         if s.portraitSoftness>0 {out=try AdvancedPhotoEngine.portrait(im,graded:out,amount:s.portraitSoftness)}
         if s.dehaze>0 { out=out.applyingFilter("CIColorControls",parameters:[kCIInputContrastKey:1+s.dehaze*0.16,kCIInputSaturationKey:1+s.dehaze*0.08]).applyingFilter("CIHighlightShadowAdjust",parameters:["inputHighlightAmount":1.0,"inputShadowAmount":-s.dehaze*0.08]) }
         out=try AdvancedPhotoEngine.selective(im,graded:out,subjectEV:s.subjectEV,blur:s.backgroundBlur,backgroundSat:s.backgroundSat)
+        out=try NeuralRegionEngine.sky(removed,graded:out,ev:s.skyEV,sat:s.skySat)
+        out=try NeuralRegionEngine.detail(removed,graded:out,eyes:s.eyeLight,lips:s.lipColor)
         return AdvancedPhotoEngine.compose(out.cropped(to:im.extent),angle:settings.straighten,ratio:settings.cropRatio)
     }
 
