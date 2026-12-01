@@ -32,6 +32,7 @@ struct PhotoStudio: View {
     @State private var healSource:CGPoint?
     @State private var healRadius=0.025
     @State private var neural=false
+    @State private var neuralScale=2
     @State private var styleCount=PersonalStyle.load().count
     @State private var previewFailed=false
     @State private var revision = UUID()
@@ -142,6 +143,7 @@ struct PhotoStudio: View {
         .onChange(of:format) { _,_ in output=nil }
         .onChange(of:size) { _,_ in output=nil }
         .onChange(of:neural) { _,_ in output=nil }
+        .onChange(of:neuralScale) { _,_ in output=nil }
         .task(id:key) {
             output=nil
             guard let source else { rendering=false; return }
@@ -246,8 +248,11 @@ struct PhotoStudio: View {
         VStack(alignment:.leading,spacing:10) {
             Picker("Định dạng",selection:$format) { ForEach(["JPEG","HEIC","PNG"],id:\.self) { Text($0) } }.pickerStyle(.segmented)
             Picker("Kích thước",selection:$size) { Text("Gốc").tag(100000); Text("4096 px").tag(4096); Text("2048 px").tag(2048); Text("1024 px").tag(1024) }
-            Toggle("Real-ESRGAN phục hồi + tăng 4×",isOn:$neural).disabled(!NeuralRestoration.available)
-            if neural { Text("AI chạy offline, tối đa đầu vào 1024 px mỗi cạnh; đầu ra 4×. Ảnh lớn cần chọn 1024 px để xử lý bản thu nhỏ.").font(.caption) }
+            Toggle("Real-ESRGAN phục hồi AI",isOn:$neural).disabled(!NeuralRestoration.available)
+            if neural {
+                Picker("Hệ số",selection:$neuralScale){Text("1× phục hồi").tag(1);Text("2×").tag(2);Text("4×").tag(4)}.pickerStyle(.segmented)
+                Text("Xử lý ảnh gốc theo từng ô; 1× giữ kích thước, 2× và 4× tăng độ phân giải. Ngân sách đầu ra: \(NeuralRestoration.maximumPixels()/1_000_000) MP.").font(.caption)
+            }
             if !NeuralRestoration.available {Text("Mô hình AI chưa có trong bản build này.").font(.caption).foregroundStyle(.orange)}
             Button { Task { await export() } } label: { Label(exporting ? "Đang xuất…" : "Tạo bản sao chất lượng cao",systemImage:"square.and.arrow.up").frame(maxWidth:.infinity) }.buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.black).disabled(exporting || busy || rendering || previewFailed)
             if let output {
@@ -269,11 +274,11 @@ struct PhotoStudio: View {
     @MainActor private func export() async {
         guard let source,!exporting,!previewFailed,!rendering else { return }
         exporting=true; error=""; output=nil
-        let snapshot=key,f=faces,fmt=format,sz=size,ai=neural
+        let snapshot=key,f=faces,fmt=format,sz=size,ai=neural,multiplier=neuralScale
         defer { exporting=false }
         do {
-            let url=try await Task.detached(priority:.userInitiated) { try IntelligentPhotoEngine.export(source,settings:snapshot.settings,faces:f,strength:snapshot.strength,format:fmt,limit:sz,quality:0.96,neural:ai) }.value
-            if key==snapshot && neural==ai && size==sz && format==fmt { output=url } else { try? FileManager.default.removeItem(at:url) }
+            let url=try await Task.detached(priority:.userInitiated) { try IntelligentPhotoEngine.export(source,settings:snapshot.settings,faces:f,strength:snapshot.strength,format:fmt,limit:sz,quality:0.96,neural:ai,neuralScale:multiplier) }.value
+            if key==snapshot && neural==ai && neuralScale==multiplier && size==sz && format==fmt { output=url } else { try? FileManager.default.removeItem(at:url) }
         } catch { self.error=error.localizedDescription }
     }
     @MainActor private func save(_ url:URL) async {

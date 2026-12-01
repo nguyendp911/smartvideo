@@ -17,3 +17,6 @@
 - Real-ESRGAN x4v3 denoise Core ML model downloaded with SHA256 verification during CI, compiled and bundled. RGB NCHW 4x tiled inference, overlapping context and cropped borders; source limited to 1024 px per dimension. Availability and runtime compatibility must be tested on device. No interpolation substitute if the model fails.
 - Still not implemented: generative inpainting/outpainting, semantic sky/hair/skin-specific networks, face restoration model, RAW/HDR export, full-resolution large image tiled neural restoration. Technical quality metrics are heuristics, not aesthetic ground truth.
 - Build: `python3 scripts/icon.py && bash scripts/fetch-model.sh && xcodegen generate`. IPA unsigned arm64. Third-party model license bundled.
+
+## 3.0 — Full resolution restoration
+- Removed fixed 1024 px input side cap. 1x restoration, 2x and 4x super-resolution using the same real 4x network with box averaging per tile for lower factors. Context padding expanded. Final output budget 16–64 MP by physical memory; not a guarantee against iOS jetsam. No silent input downsampling.

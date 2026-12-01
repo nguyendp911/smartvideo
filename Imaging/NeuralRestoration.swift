@@ -36,16 +36,23 @@ enum NeuralRestoration {
         default:return 0
         }
     }
-    static func upscale(_ cg:CGImage) throws -> CGImage {
+    static func maximumPixels(memory:UInt64=ProcessInfo.processInfo.physicalMemory)->Int {
+        // Output canvas cap, not an input-edge cap. Keep headroom for iOS and the neural model.
+        if memory >= 7_500_000_000 {return 64_000_000}
+        if memory >= 5_500_000_000 {return 40_000_000}
+        if memory >= 3_500_000_000 {return 24_000_000}
+        return 16_000_000
+    }
+    static func upscale(_ cg:CGImage,scale:Int=4) throws -> CGImage {
         let w=cg.width,h=cg.height
-        guard w<=1024,h<=1024 else {throw PhotoEngineError.modelTooLarge}
+        guard [1,2,4].contains(scale),w>0,h>0,w*h*scale*scale<=maximumPixels(),w*scale<=16384,h*scale<=16384 else {throw PhotoEngineError.modelTooLarge}
         let model=try model(), desc=model.modelDescription
         guard let pair=desc.inputDescriptionsByName.first(where:{$0.value.type == .multiArray}),
               let constraint=pair.value.multiArrayConstraint else{throw PhotoEngineError.modelInput}
         let shape=constraint.shape.map(\.intValue)
         guard shape.count==4,shape[0]==1,shape[1]==3,shape[2]==shape[3],shape[2]>=32,shape[2]<=512,
               [.float16,.float32,.double].contains(constraint.dataType) else {throw PhotoEngineError.modelInput}
-        let tile=shape[2],pad=min(16,tile/4),step=tile-2*pad,scale=4
+        let tile=shape[2],pad=min(24,tile/4),step=tile-2*pad,down=4/scale
         let inputBytes=try bytes(cg),ow=w*scale,oh=h*scale
         var output=[UInt8](repeating:255,count:ow*oh*4)
         for y in stride(from:0,to:h,by:step) { for x in stride(from:0,to:w,by:step) {
@@ -65,7 +72,9 @@ enum NeuralRestoration {
                 for py in 0..<(min(step,h-y)*scale) {for px in 0..<(min(step,w-x)*scale) {
                     let idx=((y*scale+py)*ow+x*scale+px)*4
                     for c in 0..<3 {
-                        let value=get(result,offset(st,c,py+pad*scale,px+pad*scale))
+                        var sum:Float=0
+                        for dy in 0..<down {for dx in 0..<down {let v=get(result,offset(st,c,py*down+dy+pad*4,px*down+dx+pad*4));sum += v.isFinite ? v:0}}
+                        let value=sum/Float(down*down)
                         output[idx+c]=UInt8((min(1,max(0,value.isFinite ? value:0))*255).rounded())
                     }
                 }}

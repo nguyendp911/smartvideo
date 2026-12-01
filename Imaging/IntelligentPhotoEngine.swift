@@ -77,7 +77,7 @@ enum PhotoEngineError: LocalizedError {
         case .noHorizon: return "Không tìm được đường chân trời đủ tin cậy."
         case .modelUnavailable: return "Mô hình Core ML chưa khả dụng trên thiết bị."
         case .modelInput: return "Định dạng tensor của mô hình không tương thích."
-        case .modelTooLarge: return "AI 4× hỗ trợ ảnh gốc tối đa 1024 px mỗi cạnh để tránh quá tải bộ nhớ."
+        case .modelTooLarge: return "Đầu ra vượt ngân sách pixel an toàn của thiết bị. Hãy chọn 1×, 2× hoặc kích thước nhỏ hơn."
         }
     }
 }
@@ -259,10 +259,10 @@ enum IntelligentPhotoEngine {
         return UIImage(cgImage:try cgImage(processed(im,settings:settings,faces:faces,strength:strength)))
     }
 
-    static func export(_ data: Data, settings: PhotoSettings, faces: [FaceAdjustment], strength: Double, format: String, limit: Int, quality: Double, neural: Bool = false) throws -> URL {
+    static func export(_ data: Data, settings: PhotoSettings, faces: [FaceAdjustment], strength: Double, format: String, limit: Int, quality: Double, neural: Bool = false, neuralScale:Int = 4) throws -> URL {
         let im = resize(try image(data),limit:limit)
         let rendered = try cgImage(processed(im,settings:settings,faces:faces,strength:strength))
-        let cg = neural ? try NeuralRestoration.upscale(rendered) : rendered
+        let cg = neural ? try NeuralRestoration.upscale(rendered,scale:neuralScale) : rendered
         let type: UTType = format == "PNG" ? .png : format == "HEIC" ? .heic : .jpeg
         let ext = format == "PNG" ? "png" : format == "HEIC" ? "heic" : "jpg"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ViePN-"+UUID().uuidString).appendingPathExtension(ext)
