@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 struct PhotoSettings: Equatable, Codable {
     var exposure = 0.0
     var midtone:Double?=nil
+    var adaptiveTone:AdaptiveTone?=nil
+    var autoRegions:[AutoRegionEdit]?=nil
     var contrast = 1.0
     var saturation = 1.0
     var warmth = 0.0
@@ -34,7 +36,7 @@ struct PhotoSettings: Equatable, Codable {
     func scaled(_ strength: Double) -> Self {
         let t = min(1, max(0, strength))
         var s = self
-        s.exposure *= t; s.midtone=midtone.map{$0*t}; s.contrast = 1 + (contrast - 1) * t
+        s.exposure *= t; s.midtone=midtone.map{$0*t}; s.adaptiveTone=adaptiveTone.map{$0.scaled(t)}; s.autoRegions=autoRegions.map{$0.map{$0.scaled(t)}}; s.contrast = 1 + (contrast - 1) * t
         s.saturation = 1 + (saturation - 1) * t
         s.warmth *= t; s.tint *= t; s.shadows *= t; s.highlights *= t
         s.vibrance *= t; s.noise *= t; s.sharpness *= t
@@ -179,7 +181,7 @@ enum IntelligentPhotoEngine {
 
     static func apply(_ source: CIImage, settings s: PhotoSettings, faces: [FaceAdjustment] = [], strength: Double = 1) -> CIImage {
         let s = s.scaled(strength), bounds = source.extent
-        var out = source
+        var out = AdaptiveAutoEngine.tone(source,s.adaptiveTone)
         if s.exposure != 0 { out = out.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey:s.exposure]) }
         if let mid=s.midtone,mid != 0 {out=out.applyingFilter("CIGammaAdjust",parameters:["inputPower":exp(-mid)])}
         if s.contrast != 1 || s.saturation != 1 {
@@ -203,13 +205,13 @@ enum IntelligentPhotoEngine {
             let lit = base.applyingFilter("CIExposureAdjust",parameters:[kCIInputEVKey:face.exposure*strength])
             out = lit.applyingFilter("CIBlendWithMask",parameters:[kCIInputBackgroundImageKey:out,kCIInputMaskImageKey:mask])
         }
-        return out.cropped(to:bounds)
+        return AdaptiveAutoEngine.applyRegions(out,s.autoRegions ?? []).cropped(to:bounds)
     }
 
     static func acceptable(before a: PhotoMetrics, after b: PhotoMetrics, night: Bool) -> Bool {
         guard b.clippedLight <= a.clippedLight + 0.012, b.clippedDark <= a.clippedDark + 0.012,
               b.saturation <= a.saturation + 0.10, b.detail >= a.detail * 0.77 else { return false }
-        let target = night ? 0.32 : 0.46
+        let target = night ? 0.32 : (a.median>0.65 && a.low>0.43 ? 0.68:0.46)
         if a.median < target-0.08 && b.median < a.median { return false }
         if a.median > target+0.15 && b.median > a.median { return false }
         if abs(a.median-target) > 0.10 && abs(b.median-target) > abs(a.median-target)+0.005 { return false }
@@ -234,16 +236,18 @@ enum IntelligentPhotoEngine {
         return sum/(Double(x.count/4)*3*255)
     }
     static func loss(_ m:PhotoMetrics,reference a:PhotoMetrics,night:Bool,portrait:Bool)->Double {
-        let target=night ? 0.30:0.46
+        let target=night ? 0.30:(a.median>0.65 && a.low>0.43 ? 0.68:0.46)
         let range=m.high-m.low, originalRange=a.high-a.low
         let targetRange=originalRange>0.10 ? min(0.66,max(originalRange+0.07,0.43)):originalRange
         let targetSat=a.saturation>0.055 ? min(0.30,a.saturation+(portrait || night ? 0.025:0.07)):a.saturation
         let tone=abs(m.median-target)*1.6
+        let shadowLoss=night ? 0:max(0,min(0.16,a.low+0.055)-m.low)*0.75
+        let highlightLoss=max(0,m.high-max(0.89,a.high))*0.65
         let rangeLoss=max(0,targetRange-range)*0.48
         let colorLoss=abs(m.saturation-targetSat)*0.40
         let clipping=max(0,m.clippedLight-a.clippedLight)*5+max(0,m.clippedDark-a.clippedDark)*5
         let detailLoss=max(0,a.detail-m.detail)*0.4
-        return tone+rangeLoss+colorLoss+clipping+detailLoss
+        return tone+rangeLoss+colorLoss+clipping+detailLoss+shadowLoss+highlightLoss
     }
     static func candidates(_ a:PhotoMetrics,night:Bool,portrait:Bool,sunset:Bool)->[PhotoSettings] {
         let target=night ? 0.30:0.46
@@ -269,7 +273,8 @@ enum IntelligentPhotoEngine {
         if a.median>0.34 && a.median<0.60 && a.high-a.low<0.62 && a.high-a.low>0.13{colorOnly.contrast=1.09}
         var polished=tone
         if abs(gap)<0.13 && a.high-a.low<0.62 && a.high-a.low>0.13{polished.contrast=1.10}
-        return [polished,tone,clean,gamma,exposure,base,colorOnly].flatMap{ s in [1.0,0.72,0.42].map{s.scaled($0)}}
+        let adaptive=AdaptiveAutoEngine.profiles(a,night:night,portrait:portrait,sunset:sunset).map{p -> PhotoSettings in var s=PhotoSettings();s.adaptiveTone=p;s.sharpness=a.detail>0.015 ? 0.16:0;return s}
+        return adaptive+[polished,tone,clean,gamma,exposure,base,colorOnly].flatMap{ s in [1.0,0.72,0.42].map{s.scaled($0)}}
     }
     static func analyze(_ data: Data) throws -> PhotoPlan {
         let source=resize(try image(data),limit:640)
@@ -305,6 +310,7 @@ enum IntelligentPhotoEngine {
                 let score=improvement+min(0.05,delta)*0.12
                 guard score>bestScore else{return}
                 var summary:[String]=[]
+                if s.adaptiveTone != nil {summary.append("Đường cong độ sáng thích nghi · bảo vệ màu")}
                 if abs(s.exposure)>0.02{summary.append("Phơi sáng")}
                 if abs(s.midtone ?? 0)>0.02{summary.append("Khôi phục trung độ")}
                 if s.shadows>0.02{summary.append("Nâng vùng tối")}
@@ -318,7 +324,23 @@ enum IntelligentPhotoEngine {
                 bestScore=score
             }
         }
-        return best ?? PhotoPlan(settings:PhotoSettings(),faces:[],scene:scene,before:before,after:before,summary:[],accepted:false)
+        // Refine only the winning global recipe using actual segmented regions. Keep the
+        // same masks for preview and full-resolution export, avoiding inconsistent segmentation.
+        let global=best ?? PhotoPlan(settings:PhotoSettings(),faces:[],scene:scene,before:before,after:before,summary:[],accepted:false)
+        let graded=apply(source,settings:global.settings,faces:global.faces)
+        let edits=AdaptiveAutoEngine.regions(source,graded:graded,night:darkScene,sunset:sunset)
+        if !edits.isEmpty {
+            var s=global.settings;s.autoRegions=edits
+            let out=try cgImage(apply(source,settings:s,faces:global.faces)),after=try metrics(out)
+            let delta=try pixelDifference(cg,out)
+            let regionalDelta=try pixelDifference(cgImage(graded),out)
+            if acceptable(before:before,after:after,night:darkScene),delta>=0.009,regionalDelta>=0.004,
+               loss(after,reference:before,night:darkScene,portrait:portrait)<=loss(global.after,reference:before,night:darkScene,portrait:portrait)+0.012 {
+                let summary=global.summary+edits.map{$0.kind == .sky ? "Tối ưu riêng bầu trời":"Cân sáng riêng chủ thể"}
+                return PhotoPlan(settings:s,faces:global.faces,scene:scene,before:before,after:after,summary:summary,accepted:true,pixelChange:delta)
+            }
+        }
+        return global
     }
 
     static func processed(_ im:CIImage,settings:PhotoSettings,faces:[FaceAdjustment],strength:Double)throws->CIImage {

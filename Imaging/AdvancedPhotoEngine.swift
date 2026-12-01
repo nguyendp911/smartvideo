@@ -121,7 +121,7 @@ enum PersonalStyle {
         return (try? JSONDecoder().decode([StyleExample].self,from:d)) ?? []
     }
     static func save(_ example:StyleExample) {
-        var all=load(); var s=example.settings; s.healing=[]; s.removal=[]; s.skyEV=0; s.skySat=1; s.eyeLight=0; s.lipColor=0; s.cropRatio=0; s.straighten=0; s.subjectEV=0; s.backgroundBlur=0; s.backgroundSat=1; s.portraitSoftness=0; all.append(StyleExample(scene:example.scene,brightness:example.brightness,settings:s))
+        var all=load(); var s=example.settings; s.healing=[]; s.autoRegions=nil; s.adaptiveTone=nil; s.removal=[]; s.skyEV=0; s.skySat=1; s.eyeLight=0; s.lipColor=0; s.cropRatio=0; s.straighten=0; s.subjectEV=0; s.backgroundBlur=0; s.backgroundSat=1; s.portraitSoftness=0; all.append(StyleExample(scene:example.scene,brightness:example.brightness,settings:s))
         if let d=try? JSONEncoder().encode(Array(all.suffix(100))) { UserDefaults.standard.set(d,forKey:key) }
     }
     static func clear() { UserDefaults.standard.removeObject(forKey:key) }

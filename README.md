@@ -31,3 +31,8 @@
 ## 3.2 — Visible Auto Pro
 - Compare up to 21 rendered candidates with explicit gamma/midtone recovery, exposure, adaptive color and local face correction. Rank technical improvements and require measured RGB difference; reject unsafe changes. No silent claim of editing if no candidate passes.
 - Apply selected preview immediately, clarify original/edited state, expose midtone and pixel delta, and require measurable improvement on synthetic underexposed and muted-color test images. XCTest attachments show real before/after renders.
+
+## 4.0 — Adaptive Auto Engine (automatic editing only)
+- Adaptive luminance curve with independent shadow lift, highlight shoulder and chroma/gamut preservation; scene-conditioned candidates and actual RGB scoring. High-key scene targets retained.
+- Automatically detect sky and foreground, measure the masked regions and refine only if the output passes the quality gate. Low-confidence/empty masks are skipped. Small source-specific masks are held with the edit recipe for consistent preview/export; excluded from learned style storage.
+- Tests for adaptive tone, highlight protection and local masks. No new manual tool surface.
