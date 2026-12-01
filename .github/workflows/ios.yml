@@ -14,6 +14,7 @@ jobs:
       - name: Generate project and app icon
         run: |
           python3 scripts/icon.py
+          bash scripts/fetch-model.sh
           command -v xcodegen || brew install xcodegen
           xcodegen generate
       - name: Build unsigned iPhone app
@@ -24,6 +25,7 @@ jobs:
           APP=build/Build/Products/Release-iphoneos/ViePNPhoto.app
           test "$( /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist" )" = com.nguyendp911.smartvideo
           lipo "$APP/ViePNPhoto" -verify_arch arm64
+          test -d "$APP/NeuralAssets/RealESRGAN.mlmodelc"
           if codesign -d "$APP/ViePNPhoto" >/dev/null 2>&1; then codesign --remove-signature "$APP/ViePNPhoto"; fi
           mkdir Payload
           ditto "$APP" Payload/ViePNPhoto.app
@@ -46,6 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/icon.py
+          bash scripts/fetch-model.sh
           command -v xcodegen || brew install xcodegen
           xcodegen generate
           DEVICE=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"].startswith("iPhone") and d["isAvailable"]))')

@@ -3,3 +3,6 @@ build/
 .DS_Store
 Assets.xcassets/AppIcon.appiconset/Icon.png
 *.ipa
+
+NeuralAssets/RealESRGAN.mlmodelc/
+NeuralAssets/LICENSE.txt

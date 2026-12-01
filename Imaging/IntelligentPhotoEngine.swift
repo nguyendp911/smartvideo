@@ -16,6 +16,14 @@ struct PhotoSettings: Equatable, Codable {
     var vibrance = 0.0
     var noise = 0.0
     var sharpness = 0.0
+    var subjectEV = 0.0
+    var backgroundBlur = 0.0
+    var backgroundSat = 1.0
+    var dehaze = 0.0
+    var portraitSoftness = 0.0
+    var straighten = 0.0
+    var cropRatio = 0.0
+    var healing: [HealingPoint] = []
 
     func scaled(_ strength: Double) -> Self {
         let t = min(1, max(0, strength))
@@ -24,6 +32,7 @@ struct PhotoSettings: Equatable, Codable {
         s.saturation = 1 + (saturation - 1) * t
         s.warmth *= t; s.tint *= t; s.shadows *= t; s.highlights *= t
         s.vibrance *= t; s.noise *= t; s.sharpness *= t
+        s.subjectEV *= t; s.backgroundBlur *= t; s.backgroundSat = 1+(backgroundSat-1)*t; s.dehaze *= t; s.portraitSoftness *= t
         return s
     }
 }
@@ -57,13 +66,18 @@ struct PhotoPlan {
 }
 
 enum PhotoEngineError: LocalizedError {
-    case invalid, tooLarge, render, write
+    case invalid, tooLarge, render, write, noSubject, noHorizon, modelUnavailable, modelInput, modelTooLarge
     var errorDescription: String? {
         switch self {
         case .invalid: return "Không đọc được ảnh."
         case .tooLarge: return "Ảnh vượt giới hạn 70 megapixel."
         case .render: return "Không thể xử lý ảnh."
         case .write: return "Không thể xuất ảnh."
+        case .noSubject: return "Không nhận diện được chủ thể đủ rõ."
+        case .noHorizon: return "Không tìm được đường chân trời đủ tin cậy."
+        case .modelUnavailable: return "Mô hình Core ML chưa khả dụng trên thiết bị."
+        case .modelInput: return "Định dạng tensor của mô hình không tương thích."
+        case .modelTooLarge: return "AI 4× hỗ trợ ảnh gốc tối đa 1024 px mỗi cạnh để tránh quá tải bộ nhớ."
         }
     }
 }
@@ -230,14 +244,25 @@ enum IntelligentPhotoEngine {
         return PhotoPlan(settings:PhotoSettings(),faces:[],scene:scene,before:before,after:before,summary:[],accepted:false)
     }
 
-    static func preview(_ data: Data, settings: PhotoSettings, faces: [FaceAdjustment], strength: Double, limit: Int = 1600) throws -> UIImage {
-        let im = resize(try image(data), limit:limit)
-        return UIImage(cgImage:try cgImage(apply(im,settings:settings,faces:faces,strength:strength)))
+    static func processed(_ im:CIImage,settings:PhotoSettings,faces:[FaceAdjustment],strength:Double)throws->CIImage {
+        let s=settings.scaled(strength)
+        let healed=AdvancedPhotoEngine.healing(im,points:settings.healing)
+        var out=apply(healed,settings:settings,faces:faces,strength:strength)
+        if s.portraitSoftness>0 {out=try AdvancedPhotoEngine.portrait(im,graded:out,amount:s.portraitSoftness)}
+        if s.dehaze>0 { out=out.applyingFilter("CIColorControls",parameters:[kCIInputContrastKey:1+s.dehaze*0.16,kCIInputSaturationKey:1+s.dehaze*0.08]).applyingFilter("CIHighlightShadowAdjust",parameters:["inputHighlightAmount":1.0,"inputShadowAmount":-s.dehaze*0.08]) }
+        out=try AdvancedPhotoEngine.selective(im,graded:out,subjectEV:s.subjectEV,blur:s.backgroundBlur,backgroundSat:s.backgroundSat)
+        return AdvancedPhotoEngine.compose(out.cropped(to:im.extent),angle:settings.straighten,ratio:settings.cropRatio)
     }
 
-    static func export(_ data: Data, settings: PhotoSettings, faces: [FaceAdjustment], strength: Double, format: String, limit: Int, quality: Double) throws -> URL {
+    static func preview(_ data: Data, settings: PhotoSettings, faces: [FaceAdjustment], strength: Double, limit: Int = 1600) throws -> UIImage {
+        let im = resize(try image(data), limit:limit)
+        return UIImage(cgImage:try cgImage(processed(im,settings:settings,faces:faces,strength:strength)))
+    }
+
+    static func export(_ data: Data, settings: PhotoSettings, faces: [FaceAdjustment], strength: Double, format: String, limit: Int, quality: Double, neural: Bool = false) throws -> URL {
         let im = resize(try image(data),limit:limit)
-        let cg = try cgImage(apply(im,settings:settings,faces:faces,strength:strength))
+        let rendered = try cgImage(processed(im,settings:settings,faces:faces,strength:strength))
+        let cg = neural ? try NeuralRestoration.upscale(rendered) : rendered
         let type: UTType = format == "PNG" ? .png : format == "HEIC" ? .heic : .jpeg
         let ext = format == "PNG" ? "png" : format == "HEIC" ? "heic" : "jpg"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ViePN-"+UUID().uuidString).appendingPathExtension(ext)

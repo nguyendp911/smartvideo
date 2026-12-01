@@ -8,7 +8,12 @@
 - Công cụ chỉnh tay, khử nhiễu và tăng nét Core Image; xuất JPEG/HEIC/PNG SDR sRGB không ghi đè ảnh gốc, không chép GPS/EXIF.
 - GitHub Actions build IPA unsigned arm64, chạy XCTest trên simulator.
 
-Các ngưỡng là heuristic, chưa chứng minh chất lượng thẩm mỹ. Chưa có Core ML restoration, super-resolution, tách bầu trời/đối tượng, xóa vật thể sinh ảnh, học gu màu, batch hoặc HDR/RAW pipeline. Không gắn nhãn các tính năng chưa làm.
-
-## Build
-`python3 scripts/icon.py && xcodegen generate`; mở ViePNPhoto.xcodeproj trên Xcode. IPA unsigned phải được ký hợp lệ trước khi cài iPhone. Không lưu tài khoản ký vào repo.
+## 2.0 — Advanced Studio
+- Vision foreground instance mask, local exposure, background blur and saturation, face-region noise reduction (not skin segmentation); explicit error if segmentation fails.
+- Reference color matching from luminance/contrast/saturation and neutral color statistics (not a learned LUT).
+- Horizon detection, center crop, manual clone/feather healing, contrast-based dehaze.
+- Explicitly saved local style samples with scene/brightness matching; no image data stored; reset available.
+- Batch Auto Pro up to 30 images, per-image analysis and export.
+- Real-ESRGAN x4v3 denoise Core ML model downloaded with SHA256 verification during CI, compiled and bundled. RGB NCHW 4x tiled inference, overlapping context and cropped borders; source limited to 1024 px per dimension. Availability and runtime compatibility must be tested on device. No interpolation substitute if the model fails.
+- Still not implemented: generative inpainting/outpainting, semantic sky/hair/skin-specific networks, face restoration model, RAW/HDR export, full-resolution large image tiled neural restoration. Technical quality metrics are heuristics, not aesthetic ground truth.
+- Build: `python3 scripts/icon.py && bash scripts/fetch-model.sh && xcodegen generate`. IPA unsigned arm64. Third-party model license bundled.

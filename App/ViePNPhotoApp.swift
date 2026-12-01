@@ -26,6 +26,14 @@ struct PhotoStudio: View {
     @State private var format = "JPEG"
     @State private var size = 100000
     @State private var tab = "AI"
+    @State private var batch=false
+    @State private var referenceItem:PhotosPickerItem?
+    @State private var healingMode=false
+    @State private var healSource:CGPoint?
+    @State private var healRadius=0.025
+    @State private var neural=false
+    @State private var styleCount=PersonalStyle.load().count
+    @State private var previewFailed=false
     @State private var revision = UUID()
     private struct EditSnapshot { let settings: PhotoSettings; let plan: PhotoPlan?; let strength: Double; let localFaces: Bool }
     @State private var undo: [EditSnapshot] = []
@@ -42,7 +50,23 @@ struct PhotoStudio: View {
                 ZStack {
                     Color.black
                     if let image = compare ? original : preview ?? original {
-                        Image(uiImage:image).resizable().scaledToFit().frame(maxWidth:.infinity,maxHeight:.infinity)
+                        GeometryReader { geo in
+                            let scale=min(geo.size.width/image.size.width,geo.size.height/image.size.height)
+                            let fitted=CGSize(width:image.size.width*scale,height:image.size.height*scale)
+                            Image(uiImage:image).resizable().frame(width:fitted.width,height:fitted.height)
+                                .overlay {
+                                    if healingMode && !compare {
+                                        Color.clear.contentShape(Rectangle()).gesture(SpatialTapGesture().onEnded { value in
+                                            guard fitted.width>0,fitted.height>0,settings.straighten==0,settings.cropRatio==0,!busy,!rendering,!previewFailed,!exporting else{return}
+                                            let p=CGPoint(x:min(1,max(0,value.location.x/fitted.width)),y:1-min(1,max(0,value.location.y/fitted.height)))
+                                            if let a=healSource {
+                                                guard settings.healing.count<40 else {error="Tối đa 40 điểm sửa.";return}
+                                                remember();settings.healing.append(HealingPoint(sx:Double(a.x),sy:Double(a.y),tx:Double(p.x),ty:Double(p.y),radius:healRadius));healSource=nil
+                                            }else{healSource=p}
+                                        })
+                                    }
+                                }.position(x:geo.size.width/2,y:geo.size.height/2)
+                        }
                     } else {
                         VStack(spacing:14) {
                             Image(systemName:"photo.on.rectangle.angled").font(.system(size:46,weight:.ultraLight)).foregroundStyle(accent)
@@ -61,7 +85,11 @@ struct PhotoStudio: View {
                         Button { if let last = undo.popLast() { settings=last.settings; plan=last.plan; strength=last.strength; localFaces=last.localFaces; revision=UUID() } } label: { Image(systemName:"arrow.uturn.backward") }.disabled(undo.isEmpty || busy)
                         Button { remember(); settings=PhotoSettings(); plan=nil; localFaces=false; compare=false; strength=1; revision=UUID() } label: { Image(systemName:"arrow.counterclockwise") }.disabled(busy)
                     }.padding(12)
-                    Picker("Công cụ",selection:$tab) { ForEach(["AI","Ánh sáng","Màu","Chi tiết","Xuất"],id:\.self) { Text($0).tag($0) } }.pickerStyle(.segmented).padding(.horizontal,12)
+                    ScrollView(.horizontal,showsIndicators:false) { HStack(spacing:8) {
+                        ForEach(["AI","Ánh sáng","Màu","Chi tiết","Vùng AI","Bố cục","Xuất"],id:\.self) { item in
+                            Button(item){tab=item;healingMode=false;healSource=nil}.font(.subheadline).padding(9).background(tab==item ? accent.opacity(0.2):Color.white.opacity(0.06),in:Capsule()).foregroundStyle(tab==item ? accent:Color.white)
+                        }
+                    }.padding(.horizontal,12) }
                     ScrollView {
                         VStack(alignment:.leading,spacing:12) {
                             if tab == "AI" { aiPanel }
@@ -76,12 +104,20 @@ struct PhotoStudio: View {
                                 control("Nhiệt độ màu",value:$settings.warmth,range:-1...1)
                                 control("Sắc thái",value:$settings.tint,range:-1...1)
                                 control("Vibrance",value:$settings.vibrance,range:-1...1)
+                                PhotosPicker(selection:$referenceItem,matching:.images){Label("Khớp màu từ ảnh mẫu",systemImage:"photo.on.photo")}
                             }
                             if tab == "Chi tiết" {
                                 control("Khử nhiễu",value:$settings.noise,range:0...1)
                                 control("Độ nét",value:$settings.sharpness,range:0...1)
-                                Text("Khử nhiễu và tăng nét bằng Core Image; không tái tạo chi tiết bằng mô hình sinh ảnh.").font(.caption).foregroundStyle(.secondary)
+                                control("Giảm mờ sương (tương phản)",value:$settings.dehaze,range:0...1)
+                                control("Làm dịu chi tiết khuôn mặt",value:$settings.portraitSoftness,range:0...1)
+                                Toggle("Sửa điểm bằng vùng ảnh nguồn",isOn:$healingMode).disabled(settings.cropRatio != 0 || settings.straighten != 0)
+                                if healingMode { Text(healSource == nil ? "Chạm vùng ảnh sạch làm nguồn":"Chạm điểm cần sửa").font(.caption);control("Bán kính",value:$healRadius,range:0.01...0.08) }
+                                if !settings.healing.isEmpty { Button("Xóa các điểm sửa"){remember();settings.healing=[];healSource=nil} }
+                                Text("Khử nhiễu và tăng nét Core Image; sửa điểm bằng sao chép mềm, không phải xóa vật thể sinh ảnh.").font(.caption).foregroundStyle(.secondary)
                             }
+                            if tab == "Vùng AI" { regionPanel }
+                            if tab == "Bố cục" { compositionPanel }
                             if tab == "Xuất" { exportPanel }
                             if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.orange) }
                         }.padding(16)
@@ -90,9 +126,11 @@ struct PhotoStudio: View {
             }.background(Color(red:0.07,green:0.08,blue:0.09))
             .toolbar(.hidden,for:.navigationBar)
         }
+        .sheet(isPresented:$batch){BatchStudio()}
+        .task(id:referenceItem){await matchReference()}
         .task(id:selection) {
             guard let selection else { return }
-            let token=UUID(); revision=token; busy=true; source=nil; original=nil; preview=nil; plan=nil; output=nil; error=""; settings=PhotoSettings(); undo=[]; strength=1; localFaces=true; compare=false; tab="AI"
+            let token=UUID(); revision=token; busy=true; source=nil; original=nil; preview=nil; plan=nil; output=nil; error=""; settings=PhotoSettings(); undo=[]; strength=1; localFaces=true; compare=false; tab="AI"; referenceItem=nil; healingMode=false; healSource=nil; neural=false; previewFailed=false
             do {
                 guard let data=try await selection.loadTransferable(type:Data.self) else { throw PhotoEngineError.invalid }
                 let result=try await Task.detached(priority:.userInitiated) { try IntelligentPhotoEngine.preview(data,settings:PhotoSettings(),faces:[],strength:1) }.value
@@ -103,17 +141,18 @@ struct PhotoStudio: View {
         }
         .onChange(of:format) { _,_ in output=nil }
         .onChange(of:size) { _,_ in output=nil }
+        .onChange(of:neural) { _,_ in output=nil }
         .task(id:key) {
             output=nil
             guard let source else { rendering=false; return }
             let snapshot=key, f=faces
-            rendering=true
+            rendering=true; previewFailed=false
             do {
                 try await Task.sleep(for:.milliseconds(120))
                 let result=try await Task.detached(priority:.userInitiated) { try IntelligentPhotoEngine.preview(source,settings:snapshot.settings,faces:f,strength:snapshot.strength) }.value
                 guard !Task.isCancelled,key==snapshot else { return }
                 preview=result; rendering=false
-            } catch { if !Task.isCancelled,key==snapshot { self.error=error.localizedDescription; rendering=false } }
+            } catch { if !Task.isCancelled,key==snapshot { self.error=error.localizedDescription; rendering=false; previewFailed=true } }
         }
     }
 
@@ -124,6 +163,7 @@ struct PhotoStudio: View {
                 Text("INTELLIGENT PHOTO STUDIO").font(.system(size:9,weight:.medium,design:.monospaced)).tracking(2).foregroundStyle(accent)
             }
             Spacer()
+            Button{batch=true}label:{Image(systemName:"square.stack").font(.title3).frame(width:40,height:44)}.tint(accent).disabled(busy || exporting)
             PhotosPicker(selection:$selection,matching:.images) { Image(systemName:"photo.on.rectangle").font(.title3).frame(width:44,height:44) }.tint(accent).disabled(exporting)
         }.padding(.horizontal,16).padding(.vertical,12)
     }
@@ -144,6 +184,9 @@ struct PhotoStudio: View {
                 }
                 if !plan.faces.isEmpty { Toggle("Nâng sáng khuôn mặt",isOn:$localFaces).tint(accent) }
                 Text("Chỉ số của đề xuất AI ban đầu, không phải điểm thẩm mỹ. Ảnh gốc không bị ghi đè.").font(.caption2).foregroundStyle(.secondary)
+                Button("Ghi nhận chỉnh sửa này vào gu cá nhân"){PersonalStyle.save(StyleExample(scene:plan.scene,brightness:plan.before.median,settings:settings.scaled(strength)));styleCount=PersonalStyle.load().count}
+                Button("Áp dụng gu cá nhân"){applyStyle()}.disabled(styleCount<3)
+                HStack{Text("\(styleCount) mẫu · lưu thông số trên máy").font(.caption);Spacer();Button("Xóa gu",role:.destructive){PersonalStyle.clear();styleCount=0}.font(.caption)}
             } else { Text("Nhận diện cảnh, phân tích sáng tối và kiểm tra kết quả tự động. Hoạt động offline.").font(.caption).foregroundStyle(.secondary) }
         }
     }
@@ -156,11 +199,57 @@ struct PhotoStudio: View {
             Slider(value:value,in:range,onEditingChanged:{ editing in if editing { remember() } }).tint(accent)
         }
     }
+    private var regionPanel:some View {
+        VStack(alignment:.leading,spacing:10) {
+            Text("Chủ thể & hậu cảnh").font(.headline)
+            control("Nâng sáng chủ thể",value:$settings.subjectEV,range:-0.5...0.8)
+            control("Làm mờ hậu cảnh",value:$settings.backgroundBlur,range:0...1)
+            control("Màu hậu cảnh",value:$settings.backgroundSat,range:0...1.5)
+            Button("Đặt lại vùng"){remember();settings.subjectEV=0;settings.backgroundBlur=0;settings.backgroundSat=1}
+            Text("Apple Vision tách tiền cảnh; không có chủ thể thì báo lỗi thay vì sửa toàn ảnh.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    private var compositionPanel:some View {
+        VStack(alignment:.leading,spacing:10) {
+            Button("AI cân đường chân trời",systemImage:"level"){Task{await autoHorizon()}}
+            control("Xoay cân bằng",value:$settings.straighten,range:-15...15)
+            Picker("Tỷ lệ",selection:$settings.cropRatio){Text("Gốc").tag(0.0);Text("1:1").tag(1.0);Text("4:5").tag(0.8);Text("9:16").tag(9.0/16.0);Text("16:9").tag(16.0/9.0)}
+            Text("Cắt giữa, tự bỏ mép trống khi xoay. Không mở rộng bằng ảnh sinh.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    @MainActor private func matchReference() async {
+        guard let referenceItem,let source else{return}
+        let snapshot=key;busy=true;error=""
+        defer{if key.revision==snapshot.revision{busy=false}}
+        do {
+            guard let data=try await referenceItem.loadTransferable(type:Data.self) else{throw PhotoEngineError.invalid}
+            let proposed=try await Task.detached(priority:.userInitiated){try AdvancedPhotoEngine.reference(source,target:data,existing:snapshot.settings)}.value
+            guard !Task.isCancelled,key==snapshot else{return}
+            remember();settings=proposed;busy=false
+        }catch{if key==snapshot{self.error=error.localizedDescription}}
+    }
+    @MainActor private func autoHorizon() async {
+        guard let source else{return};let snapshot=key;busy=true;error=""
+        defer{if key.revision==snapshot.revision{busy=false}}
+        do {
+            let angle=try await Task.detached(priority:.userInitiated){try AdvancedPhotoEngine.horizon(source)}.value
+            guard key==snapshot else{return};remember();settings.straighten=angle
+        }catch{if key==snapshot{self.error=error.localizedDescription}}
+    }
+    @MainActor private func applyStyle(){
+        guard let plan,let proposed=PersonalStyle.suggest(plan:plan,examples:PersonalStyle.load()) else{error="Cần ít nhất 3 mẫu cùng loại cảnh và độ sáng tương tự.";return}
+        remember()
+        settings.exposure=proposed.exposure;settings.contrast=proposed.contrast;settings.saturation=proposed.saturation;settings.warmth=proposed.warmth;settings.tint=proposed.tint;settings.vibrance=proposed.vibrance;settings.shadows=proposed.shadows;settings.highlights=proposed.highlights
+        error=""
+    }
     private var exportPanel: some View {
         VStack(alignment:.leading,spacing:10) {
             Picker("Định dạng",selection:$format) { ForEach(["JPEG","HEIC","PNG"],id:\.self) { Text($0) } }.pickerStyle(.segmented)
-            Picker("Kích thước",selection:$size) { Text("Gốc").tag(100000); Text("4096 px").tag(4096); Text("2048 px").tag(2048) }
-            Button { Task { await export() } } label: { Label(exporting ? "Đang xuất…" : "Tạo bản sao chất lượng cao",systemImage:"square.and.arrow.up").frame(maxWidth:.infinity) }.buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.black).disabled(exporting || busy || rendering)
+            Picker("Kích thước",selection:$size) { Text("Gốc").tag(100000); Text("4096 px").tag(4096); Text("2048 px").tag(2048); Text("1024 px").tag(1024) }
+            Toggle("Real-ESRGAN phục hồi + tăng 4×",isOn:$neural).disabled(!NeuralRestoration.available)
+            if neural { Text("AI chạy offline, tối đa đầu vào 1024 px mỗi cạnh; đầu ra 4×. Ảnh lớn cần chọn 1024 px để xử lý bản thu nhỏ.").font(.caption) }
+            if !NeuralRestoration.available {Text("Mô hình AI chưa có trong bản build này.").font(.caption).foregroundStyle(.orange)}
+            Button { Task { await export() } } label: { Label(exporting ? "Đang xuất…" : "Tạo bản sao chất lượng cao",systemImage:"square.and.arrow.up").frame(maxWidth:.infinity) }.buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.black).disabled(exporting || busy || rendering || previewFailed)
             if let output {
                 ShareLink(item:output) { Label("Chia sẻ / Lưu vào Tệp",systemImage:"square.and.arrow.up") }
                 Button { Task { await save(output) } } label: { Label("Lưu vào ứng dụng Ảnh",systemImage:"square.and.arrow.down") }
@@ -178,13 +267,13 @@ struct PhotoStudio: View {
         } catch { if token==revision { self.error=error.localizedDescription; busy=false } }
     }
     @MainActor private func export() async {
-        guard let source,!exporting else { return }
+        guard let source,!exporting,!previewFailed,!rendering else { return }
         exporting=true; error=""; output=nil
-        let snapshot=key,f=faces,fmt=format,sz=size
+        let snapshot=key,f=faces,fmt=format,sz=size,ai=neural
         defer { exporting=false }
         do {
-            let url=try await Task.detached(priority:.userInitiated) { try IntelligentPhotoEngine.export(source,settings:snapshot.settings,faces:f,strength:snapshot.strength,format:fmt,limit:sz,quality:0.96) }.value
-            if key==snapshot { output=url } else { try? FileManager.default.removeItem(at:url) }
+            let url=try await Task.detached(priority:.userInitiated) { try IntelligentPhotoEngine.export(source,settings:snapshot.settings,faces:f,strength:snapshot.strength,format:fmt,limit:sz,quality:0.96,neural:ai) }.value
+            if key==snapshot && neural==ai && size==sz && format==fmt { output=url } else { try? FileManager.default.removeItem(at:url) }
         } catch { self.error=error.localizedDescription }
     }
     @MainActor private func save(_ url:URL) async {
