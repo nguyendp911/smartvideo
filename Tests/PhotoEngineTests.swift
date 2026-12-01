@@ -27,6 +27,12 @@ final class PhotoEngineTests: XCTestCase {
         XCTAssertEqual(source.extent.size,output.extent.size)
     }
     func testRejectsInvalidInput() { XCTAssertThrowsError(try IntelligentPhotoEngine.image(Data([1,2,3]))) }
+    func testRejectsDarkeningAnUnderexposedImage() {
+        let a=PhotoMetrics(median:0.1882,low:0.1,high:0.4,clippedDark:0,clippedLight:0,saturation:0.1,neutralRedBlue:0,neutralGreen:0,neutralCoverage:0.5,detail:0.1)
+        let b=PhotoMetrics(median:0.1686,low:0.1,high:0.4,clippedDark:0,clippedLight:0,saturation:0.1,neutralRedBlue:0,neutralGreen:0,neutralCoverage:0.5,detail:0.1)
+        XCTAssertFalse(IntelligentPhotoEngine.acceptable(before:a,after:b,night:false))
+        XCTAssertFalse(IntelligentPhotoEngine.acceptable(before:a,after:b,night:true))
+    }
     func testNightIsRestrained() {
         let m=PhotoMetrics(median:0.12,low:0.02,high:0.8,clippedDark:0.02,clippedLight:0,saturation:0.2,neutralRedBlue:0.06,neutralGreen:0.02,neutralCoverage:0.4,detail:0.1)
         let s=IntelligentPhotoEngine.propose(m,night:true,portrait:false,sunset:false)

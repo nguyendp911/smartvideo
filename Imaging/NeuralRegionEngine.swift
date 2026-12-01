@@ -28,7 +28,13 @@ enum NeuralRegionEngine {
         let fmt=gray ? kCVPixelFormatType_OneComponent8:kCVPixelFormatType_32BGRA
         guard CVPixelBufferCreate(nil,n,n,fmt,attrs as CFDictionary,&p)==kCVReturnSuccess,let p else{throw PhotoEngineError.render}
         let r=CGRect(x:0,y:0,width:n,height:n)
-        context.render(fit(image,to:r),to:p,bounds:r,colorSpace:gray ? CGColorSpaceCreateDeviceGray():color)
+        if gray {
+            let cg=try IntelligentPhotoEngine.cgImage(fit(image,to:r))
+            CVPixelBufferLockBaseAddress(p,[])
+            defer{CVPixelBufferUnlockBaseAddress(p,[])}
+            guard let c=CGContext(data:CVPixelBufferGetBaseAddress(p),width:n,height:n,bitsPerComponent:8,bytesPerRow:CVPixelBufferGetBytesPerRow(p),space:CGColorSpaceCreateDeviceGray(),bitmapInfo:CGImageAlphaInfo.none.rawValue) else{throw PhotoEngineError.render}
+            c.draw(cg,in:r)
+        }else{context.render(fit(image,to:r),to:p,bounds:r,colorSpace:color)}
         return p
     }
     static func mono(_ bytes:[UInt8],w:Int,h:Int)throws->CIImage {

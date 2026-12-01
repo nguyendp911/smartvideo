@@ -37,10 +37,18 @@ final class AdvancedTests:XCTestCase {
         XCTAssertEqual(model.modelDescription.inputDescriptionsByName["mask"]?.imageConstraint?.pixelsWide,800)
         XCTAssertEqual(model.modelDescription.outputDescriptionsByName["output"]?.imageConstraint?.pixelsWide,800)
     }
+    func testLaMaInference() throws {
+        let base=CIImage(color:CIColor(red:0.25,green:0.5,blue:0.7)).cropped(to:CGRect(x:0,y:0,width:128,height:128))
+        let spot=CIImage(color:.white).cropped(to:CGRect(x:59,y:59,width:10,height:10)).composited(over:base)
+        let output=try NeuralRegionEngine.erase(spot,spots:[RemovalSpot(x:0.5,y:0.5,radius:0.09)])
+        XCTAssertEqual(output.extent,spot.extent)
+        _ = try IntelligentPhotoEngine.cgImage(output)
+    }
     func testModelBundledAndPredicts() throws {
         XCTAssertTrue(NeuralRestoration.available)
         let cg=try IntelligentPhotoEngine.cgImage(CIImage(color:CIColor(red:0.4,green:0.5,blue:0.6)).cropped(to:CGRect(x:0,y:0,width:24,height:20)))
         let out=try NeuralRestoration.upscale(cg)
         XCTAssertEqual(out.width,96);XCTAssertEqual(out.height,80)
+        for scale in [1,2] {let result=try NeuralRestoration.upscale(cg,scale:scale);XCTAssertEqual(result.width,24*scale);XCTAssertEqual(result.height,20*scale)}
     }
 }

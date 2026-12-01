@@ -207,7 +207,9 @@ enum IntelligentPhotoEngine {
         guard b.clippedLight <= a.clippedLight + 0.012, b.clippedDark <= a.clippedDark + 0.012,
               b.saturation <= a.saturation + 0.055, b.detail >= a.detail * 0.77 else { return false }
         let target = night ? 0.32 : 0.46
-        if abs(a.median-target) > 0.10 && abs(b.median-target) > abs(a.median-target)+0.025 { return false }
+        if a.median < target-0.08 && b.median < a.median { return false }
+        if a.median > target+0.15 && b.median > a.median { return false }
+        if abs(a.median-target) > 0.10 && abs(b.median-target) > abs(a.median-target)+0.005 { return false }
         return true
     }
 
