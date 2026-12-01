@@ -1,7 +1,5 @@
 build/
-DerivedData/
-Payload/
-*.ipa
 *.xcodeproj/
-App/Info.plist
 .DS_Store
+Assets.xcassets/AppIcon.appiconset/Icon.png
+*.ipa

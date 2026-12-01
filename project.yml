@@ -1,4 +1,4 @@
-name: VieLens
+name: ViePNPhoto
 options:
   deploymentTarget:
     iOS: "17.0"
@@ -8,54 +8,43 @@ settings:
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     TARGETED_DEVICE_FAMILY: "1"
 targets:
-  VieLens:
-    platform: iOS
+  ViePNPhoto:
     type: application
+    platform: iOS
     sources:
       - App
-      - Camera
       - Imaging
-      - Library
       - Assets.xcassets
-      - path: LivingSeasons
-        type: folder
-        buildPhase: resources
-      - path: Models/SkySegSmall.mlpackage
-        optional: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nguyendp911.smartvideo
-        MARKETING_VERSION: "17.8.1"
-        CURRENT_PROJECT_VERSION: "100"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "101"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: VieLens
-        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleDisplayName: ViePN Photo AI
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
         UILaunchScreen: {}
-        NSFaceIDUsageDescription: "VieLens xác thực để mở bản sao ảnh mã hóa."
-        NSSpeechRecognitionUsageDescription: "VieLens nhận dạng lời kể trên thiết bị khi bạn chủ động bật Voice Highlight."
-        NSMicrophoneUsageDescription: "VieLens dùng microphone khi bạn chủ động thu âm lời kể cho story."
-        NSCameraUsageDescription: "VieLens dùng camera để chụp ảnh trên iPhone."
-        NSPhotoLibraryAddUsageDescription: "Lưu ảnh bạn chọn từ Timeline vào ứng dụng Ảnh."
+        NSPhotoLibraryAddUsageDescription: Lưu bản sao ảnh đã chỉnh sửa.
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-  VieLensTests:
-    platform: iOS
+  ViePNPhotoTests:
     type: bundle.unit-test
+    platform: iOS
     sources: [Tests]
     dependencies:
-      - target: VieLens
+      - target: ViePNPhoto
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.nguyendp911.smartvideo.tests
         GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.nguyendp911.smartvideo.tests
 schemes:
-  VieLens:
+  ViePNPhoto:
     build:
       targets:
-        VieLens: all
+        ViePNPhoto: all
     test:
-      targets: [VieLensTests]
+      targets: [ViePNPhotoTests]
