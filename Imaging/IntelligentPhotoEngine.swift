@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 
 struct PhotoSettings: Equatable, Codable {
     var exposure = 0.0
+    var midtone:Double?=nil
     var contrast = 1.0
     var saturation = 1.0
     var warmth = 0.0
@@ -33,7 +34,7 @@ struct PhotoSettings: Equatable, Codable {
     func scaled(_ strength: Double) -> Self {
         let t = min(1, max(0, strength))
         var s = self
-        s.exposure *= t; s.contrast = 1 + (contrast - 1) * t
+        s.exposure *= t; s.midtone=midtone.map{$0*t}; s.contrast = 1 + (contrast - 1) * t
         s.saturation = 1 + (saturation - 1) * t
         s.warmth *= t; s.tint *= t; s.shadows *= t; s.highlights *= t
         s.vibrance *= t; s.noise *= t; s.sharpness *= t
@@ -68,6 +69,7 @@ struct PhotoPlan {
     let after: PhotoMetrics
     let summary: [String]
     let accepted: Bool
+    var pixelChange:Double=0
 }
 
 enum PhotoEngineError: LocalizedError {
@@ -179,6 +181,7 @@ enum IntelligentPhotoEngine {
         let s = s.scaled(strength), bounds = source.extent
         var out = source
         if s.exposure != 0 { out = out.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey:s.exposure]) }
+        if let mid=s.midtone,mid != 0 {out=out.applyingFilter("CIGammaAdjust",parameters:["inputPower":exp(-mid)])}
         if s.contrast != 1 || s.saturation != 1 {
             out = out.applyingFilter("CIColorControls", parameters: [kCIInputContrastKey:s.contrast,kCIInputSaturationKey:s.saturation])
         }
@@ -205,7 +208,7 @@ enum IntelligentPhotoEngine {
 
     static func acceptable(before a: PhotoMetrics, after b: PhotoMetrics, night: Bool) -> Bool {
         guard b.clippedLight <= a.clippedLight + 0.012, b.clippedDark <= a.clippedDark + 0.012,
-              b.saturation <= a.saturation + 0.055, b.detail >= a.detail * 0.77 else { return false }
+              b.saturation <= a.saturation + 0.10, b.detail >= a.detail * 0.77 else { return false }
         let target = night ? 0.32 : 0.46
         if a.median < target-0.08 && b.median < a.median { return false }
         if a.median > target+0.15 && b.median > a.median { return false }
@@ -213,42 +216,109 @@ enum IntelligentPhotoEngine {
         return true
     }
 
-    static func analyze(_ data: Data) throws -> PhotoPlan {
-        let source = resize(try image(data), limit: 720)
-        let cg = try cgImage(source), before = try metrics(cg)
-        let detect = VNDetectFaceRectanglesRequest(), classify = VNClassifyImageRequest()
-        let handler = VNImageRequestHandler(cgImage: cg, options: [:])
-        try? handler.perform([detect, classify])
-        let labels = (classify.results ?? []).filter { $0.confidence > 0.16 }.prefix(8).map { $0.identifier.lowercased() }.joined(separator:" ")
-        let night = labels.contains("night") || labels.contains("neon")
-        let sunset = labels.contains("sunset") || labels.contains("sunrise") || labels.contains("dusk")
-        let boxes = (detect.results ?? []).filter { $0.confidence >= 0.65 }.prefix(5).map { $0.boundingBox }
-        let scene = night ? "Phố đêm" : sunset ? "Hoàng hôn" : !boxes.isEmpty ? "Chân dung" : "Ảnh tự nhiên"
-        let proposed = propose(before, night:night || sunset, portrait:!boxes.isEmpty, sunset:sunset)
-        var local: [FaceAdjustment] = []
-        for box in boxes {
-            let r = CGRect(x:box.minX*source.extent.width,y:box.minY*source.extent.height,width:box.width*source.extent.width,height:box.height*source.extent.height).intersection(source.extent).integral
-            guard r.width > 5, r.height > 5, let m = try? inspect(source.cropped(to:r)) else { continue }
-            let ev = clamp((0.42-m.median)*0.65-proposed.exposure*0.35,0,0.20)
-            if ev > 0.025 { local.append(FaceAdjustment(box:box,exposure:ev)) }
+    // Evaluate real rendered RGB, not the magnitude of slider values.
+    static func sampleRGB(_ cg:CGImage)throws->[UInt8] {
+        let n=64
+        var bytes=[UInt8](repeating:0,count:n*n*4)
+        let ok=bytes.withUnsafeMutableBytes{ p -> Bool in
+            guard let c=CGContext(data:p.baseAddress,width:n,height:n,bitsPerComponent:8,bytesPerRow:n*4,space:color,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else{return false}
+            c.draw(cg,in:CGRect(x:0,y:0,width:n,height:n));return true
         }
-        for factor in [1.0, 0.65, 0.35] {
-            let s = proposed.scaled(factor)
-            let faces = local.map { FaceAdjustment(box:$0.box, exposure:$0.exposure*factor) }
-            let after = try inspect(apply(source,settings:s,faces:faces))
-            if acceptable(before:before,after:after,night:night || sunset) {
-                var summary: [String] = []
-                if abs(s.exposure)>0.02 { summary.append("Cân bằng phơi sáng") }
-                if s.shadows>0.02 { summary.append("Nâng vùng tối") }
-                if s.highlights < -0.02 { summary.append("Giảm vùng sáng gắt") }
-                if abs(s.contrast-1)>0.01 { summary.append("Tối ưu tương phản") }
-                if abs(s.warmth)>0.01 || abs(s.tint)>0.01 { summary.append("Cân bằng màu trung tính") }
-                if s.vibrance>0.01 || s.saturation != 1 { summary.append("Điều chỉnh màu có giới hạn") }
-                if !faces.isEmpty { summary.append("Nâng sáng cục bộ khuôn mặt") }
-                return PhotoPlan(settings:s,faces:faces,scene:scene,before:before,after:after,summary:summary,accepted:true)
+        guard ok else{throw PhotoEngineError.render}
+        return bytes
+    }
+    static func pixelDifference(_ a:CGImage,_ b:CGImage)throws->Double {
+        let x=try sampleRGB(a),y=try sampleRGB(b)
+        var sum=0.0
+        for i in stride(from:0,to:x.count,by:4){for c in 0..<3{sum+=Double(abs(Int(x[i+c])-Int(y[i+c])))}}
+        return sum/(Double(x.count/4)*3*255)
+    }
+    static func loss(_ m:PhotoMetrics,reference a:PhotoMetrics,night:Bool,portrait:Bool)->Double {
+        let target=night ? 0.30:0.46
+        let range=m.high-m.low, originalRange=a.high-a.low
+        let targetRange=originalRange>0.10 ? min(0.66,max(originalRange+0.07,0.43)):originalRange
+        let targetSat=a.saturation>0.055 ? min(0.30,a.saturation+(portrait || night ? 0.025:0.07)):a.saturation
+        let tone=abs(m.median-target)*1.6
+        let rangeLoss=max(0,targetRange-range)*0.48
+        let colorLoss=abs(m.saturation-targetSat)*0.40
+        let clipping=max(0,m.clippedLight-a.clippedLight)*5+max(0,m.clippedDark-a.clippedDark)*5
+        let detailLoss=max(0,a.detail-m.detail)*0.4
+        return tone+rangeLoss+colorLoss+clipping+detailLoss
+    }
+    static func candidates(_ a:PhotoMetrics,night:Bool,portrait:Bool,sunset:Bool)->[PhotoSettings] {
+        let target=night ? 0.30:0.46
+        let gap=target-a.median
+        let base=propose(a,night:night,portrait:portrait,sunset:sunset)
+        var tone=PhotoSettings()
+        // Gamma lifts midtones without requiring a contrast increase that cancels exposure.
+        tone.midtone=clamp(gap*2.2,-0.55,0.82)
+        tone.exposure=clamp(gap*0.85,-0.35,night ? 0.25:0.45)
+        if a.high>0.91{tone.exposure*=0.35}
+        if a.saturation>0.055 && a.saturation<0.32{tone.vibrance=portrait || night ? 0.11:0.23;tone.saturation=portrait ? 1.035:1.08}
+        if a.saturation>0.42{tone.saturation=0.94}
+        tone.sharpness=a.detail>0.015 ? 0.22:0.05
+        if a.neutralCoverage>0.27 && !portrait && !night && !sunset {tone.warmth=base.warmth;tone.tint=base.tint}
+        var clean=tone;clean.vibrance=0;clean.saturation=1;clean.sharpness=0;clean.warmth=0;clean.tint=0
+        var gamma=clean;gamma.exposure=0
+        var exposure=PhotoSettings();exposure.exposure=clamp(log2(target/max(0.035,a.median))*1.25,-1.1,night ? 0.65:1.65)
+        if a.high>0.92{exposure.exposure*=0.5}
+        var colorOnly=PhotoSettings()
+        if a.saturation>0.055 && a.saturation<0.32{colorOnly.saturation=portrait ? 1.05:1.12;colorOnly.vibrance=portrait ? 0.12:0.25}
+        else if a.saturation>0.42{colorOnly.saturation=0.92}
+        colorOnly.sharpness=a.detail>0.015 ? 0.25:0.08
+        if a.median>0.34 && a.median<0.60 && a.high-a.low<0.62 && a.high-a.low>0.13{colorOnly.contrast=1.09}
+        var polished=tone
+        if abs(gap)<0.13 && a.high-a.low<0.62 && a.high-a.low>0.13{polished.contrast=1.10}
+        return [polished,tone,clean,gamma,exposure,base,colorOnly].flatMap{ s in [1.0,0.72,0.42].map{s.scaled($0)}}
+    }
+    static func analyze(_ data: Data) throws -> PhotoPlan {
+        let source=resize(try image(data),limit:640)
+        let cg=try cgImage(source),before=try metrics(cg)
+        let detect=VNDetectFaceRectanglesRequest(),classify=VNClassifyImageRequest()
+        let handler=VNImageRequestHandler(cgImage:cg,options:[:])
+        try? handler.perform([detect,classify])
+        let labels=(classify.results ?? []).filter{$0.confidence>0.25}.prefix(5).map{$0.identifier.lowercased()}.joined(separator:" ")
+        let night=labels.contains("night") || labels.contains("neon")
+        let sunset=labels.contains("sunset") || labels.contains("sunrise") || labels.contains("dusk")
+        let boxes=(detect.results ?? []).filter{$0.confidence>=0.65}.prefix(5).map{$0.boundingBox}
+        let scene=night ? "Phố đêm":sunset ? "Hoàng hôn":!boxes.isEmpty ? "Chân dung":"Ảnh tự nhiên"
+        let darkScene=night || sunset,portrait = !boxes.isEmpty
+        let baseline=loss(before,reference:before,night:darkScene,portrait:portrait)
+        var best:PhotoPlan?,bestScore=0.0
+        for s in candidates(before,night:darkScene,portrait:portrait,sunset:sunset) {
+            try autoreleasepool {
+                let global=apply(source,settings:s)
+                var faces:[FaceAdjustment]=[]
+                for box in boxes {
+                    let r=CGRect(x:box.minX*source.extent.width,y:box.minY*source.extent.height,width:box.width*source.extent.width,height:box.height*source.extent.height).intersection(source.extent).integral
+                    guard r.width>5,r.height>5,let m=try? inspect(global.cropped(to:r)) else{continue}
+                    let ev=clamp((0.43-m.median)*1.7,0,0.48)
+                    if ev>0.04{faces.append(FaceAdjustment(box:box,exposure:ev))}
+                }
+                let out=try cgImage(apply(source,settings:s,faces:faces)),after=try metrics(out)
+                guard acceptable(before:before,after:after,night:darkScene) else{return}
+                let delta=try pixelDifference(cg,out)
+                guard delta>=0.009 else{return}
+                let improvement=baseline-loss(after,reference:before,night:darkScene,portrait:portrait)
+                // Prefer meaningful objective improvement; don't force aggressive changes on already balanced photos.
+                guard improvement>0.003 else{return}
+                let score=improvement+min(0.05,delta)*0.12
+                guard score>bestScore else{return}
+                var summary:[String]=[]
+                if abs(s.exposure)>0.02{summary.append("Phơi sáng")}
+                if abs(s.midtone ?? 0)>0.02{summary.append("Khôi phục trung độ")}
+                if s.shadows>0.02{summary.append("Nâng vùng tối")}
+                if s.highlights < -0.02{summary.append("Giảm vùng sáng gắt")}
+                if abs(s.contrast-1)>0.01{summary.append("Tương phản")}
+                if abs(s.warmth)>0.01 || abs(s.tint)>0.01{summary.append("Cân bằng màu")}
+                if s.vibrance>0.01 || s.saturation != 1{summary.append("Màu sắc")}
+                if s.sharpness>0.03{summary.append("Chi tiết")}
+                if !faces.isEmpty{summary.append("Ánh sáng khuôn mặt")}
+                best=PhotoPlan(settings:s,faces:faces,scene:scene,before:before,after:after,summary:summary,accepted:true,pixelChange:delta)
+                bestScore=score
             }
         }
-        return PhotoPlan(settings:PhotoSettings(),faces:[],scene:scene,before:before,after:before,summary:[],accepted:false)
+        return best ?? PhotoPlan(settings:PhotoSettings(),faces:[],scene:scene,before:before,after:before,summary:[],accepted:false)
     }
 
     static func processed(_ im:CIImage,settings:PhotoSettings,faces:[FaceAdjustment],strength:Double)throws->CIImage {

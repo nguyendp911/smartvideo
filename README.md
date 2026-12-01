@@ -27,3 +27,7 @@
 - CI verifies SHA256, compiles and bundles both new models. Large IPA; runtime validation pending. Still no hair/skin-specific network, face restoration, outpainting or RAW/HDR export.
 
 - Quality gate regression: underexposed inputs cannot be darkened by Auto Pro. Added tests for actual LaMa inference and all restoration scale modes.
+
+## 3.2 — Visible Auto Pro
+- Compare up to 21 rendered candidates with explicit gamma/midtone recovery, exposure, adaptive color and local face correction. Rank technical improvements and require measured RGB difference; reject unsafe changes. No silent claim of editing if no candidate passes.
+- Apply selected preview immediately, clarify original/edited state, expose midtone and pixel delta, and require measurable improvement on synthetic underexposed and muted-color test images. XCTest attachments show real before/after renders.

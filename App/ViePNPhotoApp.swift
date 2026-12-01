@@ -84,9 +84,10 @@ struct PhotoStudio: View {
                     }
                     if busy { ProgressView("Đang phân tích…").padding(16).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:16)) }
                 }.frame(maxHeight:.infinity)
+                .overlay(alignment:.topLeading){if source != nil {Text(compare ? "ẢNH GỐC":(rendering ? "ĐANG XỬ LÝ":"ẢNH ĐÃ CHỈNH")).font(.caption2.weight(.semibold)).padding(8).background(.black.opacity(0.7),in:Capsule()).padding(8).allowsHitTesting(false)}}
                 if source != nil {
                     HStack {
-                        Button { compare.toggle() } label: { Label(compare ? "Ảnh gốc" : "Đã chỉnh",systemImage:"rectangle.split.2x1") }.buttonStyle(.bordered).tint(accent)
+                        Button { compare.toggle() } label: { Label(compare ? "Xem ảnh đã chỉnh" : "Xem ảnh gốc",systemImage:"rectangle.split.2x1") }.buttonStyle(.bordered).tint(accent)
                         Spacer()
                         if rendering { ProgressView().controlSize(.small) }
                         Button { if let last = undo.popLast() { settings=last.settings; plan=last.plan; strength=last.strength; localFaces=last.localFaces; revision=UUID() } } label: { Image(systemName:"arrow.uturn.backward") }.disabled(undo.isEmpty || busy)
@@ -102,6 +103,7 @@ struct PhotoStudio: View {
                             if tab == "AI" { aiPanel }
                             if tab == "Ánh sáng" {
                                 control("Phơi sáng",value:$settings.exposure,range:-2...2)
+                                control("Trung độ",value:Binding(get:{settings.midtone ?? 0},set:{settings.midtone=$0}),range:-0.8...1)
                                 control("Tương phản",value:$settings.contrast,range:0.65...1.5)
                                 control("Vùng sáng",value:$settings.highlights,range:-1...0)
                                 control("Vùng tối",value:$settings.shadows,range:0...1)
@@ -188,8 +190,9 @@ struct PhotoStudio: View {
             }.disabled(busy)
             control("Cường độ",value:$strength,range:0...1)
             if let plan {
-                HStack { Text(plan.scene).font(.subheadline.weight(.medium)); Spacer(); Label(plan.accepted ? "Đạt kiểm tra kỹ thuật" : "Giữ nguyên ảnh",systemImage:plan.accepted ? "checkmark.shield" : "shield").font(.caption).foregroundStyle(accent) }
-                Text(plan.summary.isEmpty ? "Không có chỉnh sửa tự động đáng kể." : plan.summary.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
+                HStack { Text(plan.scene).font(.subheadline.weight(.medium)); Spacer(); Label(plan.accepted ? "Đã chỉnh ảnh" : "Không có đề xuất tốt hơn",systemImage:plan.accepted ? "checkmark.shield" : "shield").font(.caption).foregroundStyle(accent) }
+                Text(plan.summary.isEmpty ? "Ảnh được giữ nguyên vì không tìm được phương án cải thiện an toàn. Bạn vẫn có thể chỉnh tay." : plan.summary.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
+                if plan.accepted {Text("Thay đổi RGB trung bình: \(plan.pixelChange.formatted(.percent.precision(.fractionLength(1))))").font(.caption.monospacedDigit()).foregroundStyle(accent)}
                 HStack {
                     metric("Độ sáng",plan.before.median,plan.after.median)
                     metric("Sát trắng",plan.before.clippedLight,plan.after.clippedLight)
@@ -260,7 +263,7 @@ struct PhotoStudio: View {
     @MainActor private func applyStyle(){
         guard let plan,let proposed=PersonalStyle.suggest(plan:plan,examples:PersonalStyle.load()) else{error="Cần ít nhất 3 mẫu cùng loại cảnh và độ sáng tương tự.";return}
         remember()
-        settings.exposure=proposed.exposure;settings.contrast=proposed.contrast;settings.saturation=proposed.saturation;settings.warmth=proposed.warmth;settings.tint=proposed.tint;settings.vibrance=proposed.vibrance;settings.shadows=proposed.shadows;settings.highlights=proposed.highlights
+        settings.exposure=proposed.exposure;settings.midtone=proposed.midtone;settings.contrast=proposed.contrast;settings.saturation=proposed.saturation;settings.warmth=proposed.warmth;settings.tint=proposed.tint;settings.vibrance=proposed.vibrance;settings.shadows=proposed.shadows;settings.highlights=proposed.highlights
         error=""
     }
     private var exportPanel: some View {
@@ -285,9 +288,13 @@ struct PhotoStudio: View {
         guard let source,!busy else { return }
         let token=revision; busy=true; error=""
         do {
-            let result=try await Task.detached(priority:.userInitiated) { try IntelligentPhotoEngine.analyze(source) }.value
+            let result=try await Task.detached(priority:.userInitiated) {
+                let plan=try IntelligentPhotoEngine.analyze(source)
+                let rendered=try IntelligentPhotoEngine.preview(source,settings:plan.settings,faces:plan.faces,strength:1)
+                return (plan,rendered)
+            }.value
             guard !Task.isCancelled,token==revision else { return }
-            remember(); plan=result; settings=result.settings; localFaces=true; compare=false; strength=1; revision=UUID(); busy=false
+            remember(); plan=result.0; settings=result.0.settings; preview=result.1; localFaces=true; compare=false; strength=1; revision=UUID(); busy=false
         } catch { if token==revision { self.error=error.localizedDescription; busy=false } }
     }
     @MainActor private func export() async {

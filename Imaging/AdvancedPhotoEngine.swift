@@ -132,6 +132,7 @@ enum PersonalStyle {
         func avg(_ kp:KeyPath<PhotoSettings,Double>)->Double{near.reduce(0){$0+$1.settings[keyPath:kp]}/count}
         var s=plan.settings
         s.exposure=0.6*s.exposure+0.4*avg(\.exposure)
+        s.midtone=0.6*(s.midtone ?? 0)+0.4*near.reduce(0.0){$0+($1.settings.midtone ?? 0)}/count
         s.contrast=0.6*s.contrast+0.4*avg(\.contrast)
         s.saturation=0.6*s.saturation+0.4*avg(\.saturation)
         s.warmth=0.6*s.warmth+0.4*avg(\.warmth)
