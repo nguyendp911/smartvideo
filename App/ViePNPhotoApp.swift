@@ -32,6 +32,8 @@ struct PhotoStudio: View {
     @State private var referenceItem:PhotosPickerItem?
     @State private var healingMode=false
     @State private var removalMode=false
+    @State private var glassMode=false
+    @State private var glassRadius=0.07
     @State private var removalRadius=0.05
     @State private var healSource:CGPoint?
     @State private var healRadius=0.025
@@ -60,10 +62,14 @@ struct PhotoStudio: View {
                             let fitted=CGSize(width:image.size.width*scale,height:image.size.height*scale)
                             Image(uiImage:image).resizable().frame(width:fitted.width,height:fitted.height)
                                 .overlay {
-                                    if (healingMode || removalMode) && !compare {
+                                    if (healingMode || removalMode || glassMode) && !compare {
                                         Color.clear.contentShape(Rectangle()).gesture(SpatialTapGesture().onEnded { value in
                                             guard fitted.width>0,fitted.height>0,settings.straighten==0,settings.cropRatio==0,!busy,!rendering,!previewFailed,!exporting else{return}
                                             let p=CGPoint(x:min(1,max(0,value.location.x/fitted.width)),y:1-min(1,max(0,value.location.y/fitted.height)))
+                                            if glassMode {
+                                                guard (settings.glassSpots?.count ?? 0)<12 else{error="Tối đa 12 vùng kính.";return}
+                                                remember();var spots=settings.glassSpots ?? [];spots.append(GlassSpot(x:Double(p.x),y:Double(p.y),radius:glassRadius));settings.glassSpots=spots;return
+                                            }
                                             if removalMode {
                                                 guard settings.removal.count<12 else {error="Tối đa 12 vùng xóa mỗi ảnh.";return}
                                                 remember();settings.removal.append(RemovalSpot(x:Double(p.x),y:Double(p.y),radius:removalRadius));return
@@ -97,7 +103,7 @@ struct PhotoStudio: View {
                     }.padding(12)
                     ScrollView(.horizontal,showsIndicators:false) { HStack(spacing:8) {
                         ForEach(["AI","Ánh sáng","Màu","Chi tiết","Vùng AI","Bố cục","Xuất"],id:\.self) { item in
-                            Button(item){tab=item;healingMode=false;removalMode=false;healSource=nil}.font(.subheadline).padding(9).background(tab==item ? accent.opacity(0.2):Color.white.opacity(0.06),in:Capsule()).foregroundStyle(tab==item ? accent:Color.white)
+                            Button(item){tab=item;healingMode=false;removalMode=false;glassMode=false;healSource=nil}.font(.subheadline).padding(9).background(tab==item ? accent.opacity(0.2):Color.white.opacity(0.06),in:Capsule()).foregroundStyle(tab==item ? accent:Color.white)
                         }
                     }.padding(.horizontal,12) }
                     ScrollView {
@@ -122,12 +128,16 @@ struct PhotoStudio: View {
                                 control("Độ nét",value:$settings.sharpness,range:0...1)
                                 control("Giảm mờ sương (tương phản)",value:$settings.dehaze,range:0...1)
                                 control("Làm dịu chi tiết khuôn mặt",value:$settings.portraitSoftness,range:0...1)
-                                Toggle("Xóa vật thể AI · LaMa",isOn:$removalMode).disabled(!NeuralRegionEngine.available("LaMa") || settings.cropRatio != 0 || settings.straighten != 0)
-                                .onChange(of:removalMode){_,on in if on{healingMode=false;healSource=nil}}
+                                Toggle("Giảm lóa kính",isOn:$glassMode).disabled(settings.cropRatio != 0 || settings.straighten != 0)
+                                .onChange(of:glassMode){_,on in if on{healingMode=false;removalMode=false;healSource=nil}}
+                                if glassMode {Text("Chạm vùng kính chói để giảm ánh phản xạ sáng.").font(.caption);control("Bán kính kính",value:$glassRadius,range:0.01...0.30)}
+                                if !(settings.glassSpots ?? []).isEmpty{Button("Bỏ vùng kính đã chỉnh"){remember();settings.glassSpots=nil}}
+                                Toggle("Xóa bóng phản chiếu nhỏ / vật thể · LaMa",isOn:$removalMode).disabled(!NeuralRegionEngine.available("LaMa") || settings.cropRatio != 0 || settings.straighten != 0)
+                                .onChange(of:removalMode){_,on in if on{healingMode=false;glassMode=false;healSource=nil}}
                                 if removalMode {Text("Chọn bán kính, chạm vào vật thể để AI lấp vùng ảnh.").font(.caption);control("Bán kính xóa",value:$removalRadius,range:0.01...0.18)}
                                 if !settings.removal.isEmpty {Button("Bỏ tất cả vùng xóa AI"){remember();settings.removal=[]}}
                                 Toggle("Sửa điểm bằng vùng ảnh nguồn",isOn:$healingMode).disabled(settings.cropRatio != 0 || settings.straighten != 0)
-                                    .onChange(of:healingMode){_,on in if on{removalMode=false}}
+                                    .onChange(of:healingMode){_,on in if on{removalMode=false;glassMode=false}}
                                 if healingMode { Text(healSource == nil ? "Chạm vùng ảnh sạch làm nguồn":"Chạm điểm cần sửa").font(.caption);control("Bán kính",value:$healRadius,range:0.01...0.08) }
                                 if !settings.healing.isEmpty { Button("Xóa các điểm sửa"){remember();settings.healing=[];healSource=nil} }
                                 Text("LaMa sinh nội dung trong vùng chọn; sửa điểm nguồn là sao chép mềm. Hai công cụ độc lập.").font(.caption).foregroundStyle(.secondary)
@@ -146,7 +156,7 @@ struct PhotoStudio: View {
         .task(id:referenceItem){await matchReference()}
         .task(id:selection) {
             guard let selection else { return }
-            let token=UUID(); revision=token; busy=true; source=nil; original=nil; preview=nil; requestedLook=nil; lookThumbnails=[:]; plan=nil; output=nil; error=""; settings=PhotoSettings(); undo=[]; strength=1; localFaces=true; compare=false; tab="AI"; referenceItem=nil; healingMode=false; removalMode=false; healSource=nil; neural=false; previewFailed=false
+            let token=UUID(); revision=token; busy=true; source=nil; original=nil; preview=nil; requestedLook=nil; lookThumbnails=[:]; plan=nil; output=nil; error=""; settings=PhotoSettings(); undo=[]; strength=1; localFaces=true; compare=false; tab="AI"; referenceItem=nil; healingMode=false; removalMode=false; glassMode=false; healSource=nil; neural=false; previewFailed=false
             do {
                 guard let data=try await selection.loadTransferable(type:Data.self) else { throw PhotoEngineError.invalid }
                 let result=try await Task.detached(priority:.userInitiated) { try IntelligentPhotoEngine.preview(data,settings:PhotoSettings(),faces:[],strength:1) }.value

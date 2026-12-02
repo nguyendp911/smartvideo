@@ -11,6 +11,8 @@ struct PhotoSettings: Equatable, Codable {
     var adaptiveTone:AdaptiveTone?=nil
     var premiumGrade:PremiumGrade?=nil
     var autoFinish:AutoFinish?=nil
+    var portraitRegions:[PortraitRegion]?=nil
+    var glassSpots:[GlassSpot]?=nil
     var autoRegions:[AutoRegionEdit]?=nil
     var contrast = 1.0
     var saturation = 1.0
@@ -38,7 +40,7 @@ struct PhotoSettings: Equatable, Codable {
     func scaled(_ strength: Double) -> Self {
         let t = min(1, max(0, strength))
         var s = self
-        s.exposure *= t; s.midtone=midtone.map{$0*t}; s.adaptiveTone=adaptiveTone.map{$0.scaled(t)}; s.premiumGrade=premiumGrade.map{$0.scaled(t)}; s.autoFinish=autoFinish.map{$0.scaled(t)}; s.autoRegions=autoRegions.map{$0.map{$0.scaled(t)}}; s.contrast = 1 + (contrast - 1) * t
+        s.exposure *= t; s.midtone=midtone.map{$0*t}; s.adaptiveTone=adaptiveTone.map{$0.scaled(t)}; s.premiumGrade=premiumGrade.map{$0.scaled(t)}; s.autoFinish=autoFinish.map{$0.scaled(t)}; s.portraitRegions=portraitRegions.map{$0.map{$0.scaled(t)}}; s.autoRegions=autoRegions.map{$0.map{$0.scaled(t)}}; s.contrast = 1 + (contrast - 1) * t
         s.saturation = 1 + (saturation - 1) * t
         s.warmth *= t; s.tint *= t; s.shadows *= t; s.highlights *= t
         s.vibrance *= t; s.noise *= t; s.sharpness *= t
@@ -210,7 +212,8 @@ enum IntelligentPhotoEngine {
             out = lit.applyingFilter("CIBlendWithMask",parameters:[kCIInputBackgroundImageKey:out,kCIInputMaskImageKey:mask])
         }
         let local=AdaptiveAutoEngine.applyRegions(out,s.autoRegions ?? [])
-        return ProfessionalAutoFinish.apply(PremiumColorStudio.apply(local,s.premiumGrade),s.autoFinish).cropped(to:bounds)
+        let finished=ProfessionalAutoFinish.apply(PremiumColorStudio.apply(local,s.premiumGrade),s.autoFinish)
+        return PortraitGlassEngine.apply(finished,regions:s.portraitRegions ?? [],spots:s.glassSpots ?? [],strength:strength).cropped(to:bounds)
     }
 
     static func acceptable(before a: PhotoMetrics, after b: PhotoMetrics, night: Bool) -> Bool {
@@ -343,10 +346,10 @@ enum IntelligentPhotoEngine {
                loss(after,reference:before,night:darkScene,portrait:portrait)<=loss(global.after,reference:before,night:darkScene,portrait:portrait)+0.012 {
                 let summary=global.summary+edits.map{$0.kind == .sky ? "Tối ưu riêng bầu trời":"Cân sáng riêng chủ thể"}
                 let refined=PhotoPlan(settings:s,faces:global.faces,scene:scene,before:before,after:after,summary:summary,accepted:true,pixelChange:delta)
-                return ProfessionalAutoFinish.finish(source,plan:refined,requested:preset)
+                return PortraitGlassEngine.refine(source,plan:ProfessionalAutoFinish.finish(source,plan:refined,requested:preset),boxes:boxes)
             }
         }
-        return ProfessionalAutoFinish.finish(source,plan:global,requested:preset)
+        return PortraitGlassEngine.refine(source,plan:ProfessionalAutoFinish.finish(source,plan:global,requested:preset),boxes:boxes)
     }
 
     static func processed(_ im:CIImage,settings:PhotoSettings,faces:[FaceAdjustment],strength:Double)throws->CIImage {

@@ -39,3 +39,24 @@ test -n "$LAMA"
 xcrun coremlcompiler compile "$LAMA" "$TMP/compiled"
 rm -rf NeuralAssets/LaMa.mlmodelc
 mv "$TMP/compiled/LaMa.mlmodelc" NeuralAssets/
+
+# Pinned MIT-licensed BiSeNet conversion; verify each compiled asset by Git blob hash.
+FACE_REF="dcc97f1082533c1469cbe98b40f9394461cd5293"
+FACE_BASE="https://raw.githubusercontent.com/john-rocky/CoreML-Face-Parsing/$FACE_REF/Face-Segmentation-CoreML/faceParsing.mlmodelc"
+FACE="NeuralAssets/FaceParsing.mlmodelc"
+rm -rf "$FACE"
+mkdir -p "$FACE"
+while read -r sha file; do
+  mkdir -p "$FACE/$(dirname "$file")"
+  curl -fL --retry 3 --max-time 300 "$FACE_BASE/$file" -o "$FACE/$file"
+  test "$(git hash-object "$FACE/$file")" = "$sha"
+done <<'FACE_FILES'
+b3b3452307a2b262f8cd5f5c71a5b3e19ce23ebc analytics/coremldata.bin
+00ad491b7fe2eabf1e5e52d5b120eec8e4977354 coremldata.bin
+9a129ee365b2c821d5126cf5fd548d6d09447232 metadata.json
+d42f56563fa9d4ef3bc46eed5b8d710a3ea25c93 model.espresso.net
+22c899d49a837053f8ae2557da3a2ebe1c64e50a model.espresso.shape
+f8ed756e7942f4b3dddffb392314227a84b1e565 model.espresso.weights
+480c3e7aeb3c4de56b468b02ca0b97fbf1b4a498 model/coremldata.bin
+43f65327944a434d36d3e342c2b1a9aebfd18d49 neural_network_optionals/coremldata.bin
+FACE_FILES
