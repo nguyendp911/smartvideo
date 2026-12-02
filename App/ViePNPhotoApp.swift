@@ -185,7 +185,7 @@ struct PhotoStudio: View {
         .task(id:referenceItem){await matchReference()}
         .task(id:selection) {
             guard let selection else { return }
-            let token=UUID(); revision=token; busy=true; source=nil; original=nil; preview=nil; requestedLook=nil; lookThumbnails=[:]; plan=nil; output=nil; error=""; settings=PhotoSettings(); undo=[]; strength=1; localFaces=true; compare=false; tab="AI"; referenceItem=nil; healingMode=false; removalMode=false; glassMode=false; shapeMode=false; shapePart = .chest; healSource=nil; neural=false; previewFailed=false
+            let token=UUID(); revision=token; busy=true; source=nil; original=nil; preview=nil; requestedLook=nil; lookThumbnails=[:]; plan=nil; output=nil; error=""; settings=PhotoSettings(); undo=[]; strength=1; localFaces=true; compare=false; tab="AI"; referenceItem=nil; healingMode=false; removalMode=false; glassMode=false; shapeMode=false; shapeScanning=false; shapePart = .chest; healSource=nil; neural=false; previewFailed=false
             do {
                 guard let data=try await selection.loadTransferable(type:Data.self) else { throw PhotoEngineError.invalid }
                 let result=try await Task.detached(priority:.userInitiated) { try IntelligentPhotoEngine.preview(data,settings:PhotoSettings(),faces:[],strength:1) }.value
@@ -360,7 +360,7 @@ struct PhotoStudio: View {
             }
             remember();settings.bodyShape=merged
             if merged.isEmpty{shapeMode=true;error="Không nhận diện đủ khớp. Chạm trực tiếp vào vùng muốn chỉnh."}
-        }catch{if revision==snapshot{error=error.localizedDescription;shapeMode=true}}
+        }catch{if revision==snapshot{self.error=error.localizedDescription;shapeMode=true}}
     }
 
     private var regionPanel:some View {
