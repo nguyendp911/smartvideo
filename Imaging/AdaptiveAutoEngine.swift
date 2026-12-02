@@ -29,7 +29,7 @@ enum AdaptiveAutoEngine {
             vec3 weights = vec3(0.2126,0.7152,0.0722);
             float l = max(0.0,dot(rgb,weights));
             float x = pow(clamp(l,0.0,1.0),0.45454545);
-            float dark = 4.0*x*(1.0-x)*(1.0-x);
+            float dark = 4.0*x*(1.0-x)*(1.0-x)*(1.0-smoothstep(0.70,0.93,x));
             float bright = 4.0*x*x*(1.0-x);
             float curve = (x-0.5)*4.0*x*(1.0-x);
             float y = clamp(x+lift*dark-shoulder*bright+contrast*curve,0.0,1.0);
@@ -52,7 +52,9 @@ enum AdaptiveAutoEngine {
         if let kernel,let result=kernel.apply(extent:im.extent,arguments:[im,Float(p.lift),Float(p.shoulder),Float(p.contrast),Float(p.color)]) {return result}
         // A functioning Core Image fallback if runtime kernel compilation is unavailable.
         let gamma=exp(-p.lift*2)
-        return im.applyingFilter("CIGammaAdjust",parameters:["inputPower":gamma])
+        let lift=im.applyingFilter("CIGammaAdjust",parameters:["inputPower":gamma])
+        let mask=im.applyingFilter("CIColorControls",parameters:[kCIInputSaturationKey:0]).applyingFilter("CIColorInvert")
+        return lift.applyingFilter("CIBlendWithMask",parameters:[kCIInputBackgroundImageKey:im,kCIInputMaskImageKey:mask])
             .applyingFilter("CIHighlightShadowAdjust",parameters:["inputHighlightAmount":1-p.shoulder,"inputShadowAmount":0])
             .applyingFilter("CIColorControls",parameters:[kCIInputContrastKey:1+p.contrast*0.4,kCIInputSaturationKey:1+p.color*0.35]).cropped(to:im.extent)
     }

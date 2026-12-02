@@ -9,3 +9,6 @@ NeuralAssets/LICENSE.txt
 
 NeuralAssets/SkySegSmall.mlmodelc/
 NeuralAssets/LaMa.mlmodelc/
+
+Tests/Fixtures/astronaut.png
+Tests/Fixtures/rocket.jpg

@@ -225,6 +225,7 @@ struct PhotoStudio: View {
             if let plan {
                 HStack { Text(plan.scene).font(.subheadline.weight(.medium)); Spacer(); Label(plan.accepted ? "Đã chỉnh ảnh" : "Không có đề xuất tốt hơn",systemImage:plan.accepted ? "checkmark.shield" : "shield").font(.caption).foregroundStyle(accent) }
                 Text(plan.summary.isEmpty ? "Ảnh được giữ nguyên vì không tìm được phương án cải thiện an toàn. Bạn vẫn có thể chỉnh tay." : plan.summary.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
+                if let before=plan.aestheticBefore,let after=plan.aestheticAfter {Text(String(format:"Vision thẩm mỹ: %.2f → %.2f",before,after)).font(.caption).foregroundStyle(accent)}
                 if plan.accepted {Text("Thay đổi RGB trung bình: \(plan.pixelChange.formatted(.percent.precision(.fractionLength(1))))").font(.caption.monospacedDigit()).foregroundStyle(accent)}
                 HStack {
                     metric("Độ sáng",plan.before.median,plan.after.median)

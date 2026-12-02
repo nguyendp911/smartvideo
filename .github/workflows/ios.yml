@@ -49,6 +49,7 @@ jobs:
       - name: Test on iPhone simulator
         run: |
           set -euo pipefail
+          bash scripts/fetch-test-photos.sh
           python3 scripts/icon.py
           bash scripts/fetch-model.sh
           command -v xcodegen || brew install xcodegen
