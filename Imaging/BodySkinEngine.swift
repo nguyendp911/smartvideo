@@ -120,7 +120,9 @@ enum BodySkinEngine {
             let shoulderWidth:CGFloat
             if let ls,let rs{shoulderWidth=max(scale*0.06,hypot(ls.x-rs.x,ls.y-rs.y))}
             else{shoulderWidth=scale*0.15}
-            for (sh,el,wr,hip,knee,ankle) in [(VNHumanBodyPoseObservation.JointName.leftShoulder,.leftElbow,.leftWrist,.leftHip,.leftKnee,.leftAnkle),(.rightShoulder,.rightElbow,.rightWrist,.rightHip,.rightKnee,.rightAnkle)] {
+            typealias Joint = VNHumanBodyPoseObservation.JointName
+            let limbs: [(Joint,Joint,Joint,Joint,Joint,Joint)] = [(.leftShoulder,.leftElbow,.leftWrist,.leftHip,.leftKnee,.leftAnkle),(.rightShoulder,.rightElbow,.rightWrist,.rightHip,.rightKnee,.rightAnkle)]
+            for (sh,el,wr,hip,knee,ankle) in limbs {
                 if let a=s.point(sh){offer(.shoulders,hypot(p.x-a.x,p.y-a.y),shoulderWidth*0.27)}
                 if let a=s.point(sh),let b=s.point(el){offer(.arms,distance(p,a,b),shoulderWidth*0.24)}
                 if let a=s.point(el),let b=s.point(wr){offer(.arms,distance(p,a,b),shoulderWidth*0.19)}
