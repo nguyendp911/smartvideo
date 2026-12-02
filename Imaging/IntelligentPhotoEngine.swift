@@ -12,6 +12,7 @@ struct PhotoSettings: Equatable, Codable {
     var premiumGrade:PremiumGrade?=nil
     var autoFinish:AutoFinish?=nil
     var portraitRegions:[PortraitRegion]?=nil
+    var bodyShape:[BodyShapeAnchor]?=nil
     var glassSpots:[GlassSpot]?=nil
     var autoRegions:[AutoRegionEdit]?=nil
     var contrast = 1.0
@@ -40,7 +41,7 @@ struct PhotoSettings: Equatable, Codable {
     func scaled(_ strength: Double) -> Self {
         let t = min(1, max(0, strength))
         var s = self
-        s.exposure *= t; s.midtone=midtone.map{$0*t}; s.adaptiveTone=adaptiveTone.map{$0.scaled(t)}; s.premiumGrade=premiumGrade.map{$0.scaled(t)}; s.autoFinish=autoFinish.map{$0.scaled(t)}; s.portraitRegions=portraitRegions.map{$0.map{$0.scaled(t)}}; s.autoRegions=autoRegions.map{$0.map{$0.scaled(t)}}; s.contrast = 1 + (contrast - 1) * t
+        s.exposure *= t; s.midtone=midtone.map{$0*t}; s.adaptiveTone=adaptiveTone.map{$0.scaled(t)}; s.premiumGrade=premiumGrade.map{$0.scaled(t)}; s.autoFinish=autoFinish.map{$0.scaled(t)}; s.portraitRegions=portraitRegions.map{$0.map{$0.scaled(t)}}; s.bodyShape=bodyShape.map{$0.map{$0.scaled(t)}}; s.autoRegions=autoRegions.map{$0.map{$0.scaled(t)}}; s.contrast = 1 + (contrast - 1) * t
         s.saturation = 1 + (saturation - 1) * t
         s.warmth *= t; s.tint *= t; s.shadows *= t; s.highlights *= t
         s.vibrance *= t; s.noise *= t; s.sharpness *= t
@@ -362,6 +363,7 @@ enum IntelligentPhotoEngine {
         out=try AdvancedPhotoEngine.selective(im,graded:out,subjectEV:s.subjectEV,blur:s.backgroundBlur,backgroundSat:s.backgroundSat)
         out=try NeuralRegionEngine.sky(removed,graded:out,ev:s.skyEV,sat:s.skySat)
         out=try NeuralRegionEngine.detail(removed,graded:out,eyes:s.eyeLight,lips:s.lipColor)
+        out=try BodyReshapeEngine.apply(out,anchors:s.bodyShape ?? [])
         return AdvancedPhotoEngine.compose(out.cropped(to:im.extent),angle:settings.straighten,ratio:settings.cropRatio)
     }
 

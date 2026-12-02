@@ -33,6 +33,10 @@ struct PhotoStudio: View {
     @State private var healingMode=false
     @State private var removalMode=false
     @State private var glassMode=false
+    @State private var shapeMode=false
+    @State private var shapePart:BodyShapePart = .chest
+    @State private var shapeRadius=0.16
+    @State private var shapeScanning=false
     @State private var glassRadius=0.07
     @State private var removalRadius=0.05
     @State private var healSource:CGPoint?
@@ -65,10 +69,18 @@ struct PhotoStudio: View {
                             let fitted=CGSize(width:image.size.width*scale,height:image.size.height*scale)
                             Image(uiImage:image).resizable().frame(width:fitted.width,height:fitted.height)
                                 .overlay {
-                                    if (healingMode || removalMode || glassMode) && !compare {
+                                    if (healingMode || removalMode || glassMode || shapeMode) && !compare {
                                         Color.clear.contentShape(Rectangle()).gesture(SpatialTapGesture().onEnded { value in
                                             guard fitted.width>0,fitted.height>0,settings.straighten==0,settings.cropRatio==0,!busy,!rendering,!previewFailed,!exporting else{return}
                                             let p=CGPoint(x:min(1,max(0,value.location.x/fitted.width)),y:1-min(1,max(0,value.location.y/fitted.height)))
+                                            if shapeMode {
+                                                var anchors=settings.bodyShape ?? []
+                                                guard anchors.count<BodyReshapeEngine.maximumAnchors else{error="Đã đạt giới hạn vùng. Xóa vùng cũ trước.";return}
+                                                let v=anchors.first(where:{$0.part==shapePart})?.amount ?? 0
+                                                remember()
+                                                anchors.append(BodyReshapeEngine.manual(shapePart,x:Double(p.x),y:Double(p.y),radius:shapeRadius,amount:v))
+                                                settings.bodyShape=anchors;error="";return
+                                            }
                                             if glassMode {
                                                 guard (settings.glassSpots?.count ?? 0)<12 else{error="Tối đa 12 vùng kính.";return}
                                                 remember();var spots=settings.glassSpots ?? [];spots.append(GlassSpot(x:Double(p.x),y:Double(p.y),radius:glassRadius));settings.glassSpots=spots;return
@@ -82,6 +94,17 @@ struct PhotoStudio: View {
                                                 remember();settings.healing.append(HealingPoint(sx:Double(a.x),sy:Double(a.y),tx:Double(p.x),ty:Double(p.y),radius:healRadius));healSource=nil
                                             }else{healSource=p}
                                         })
+                                    }
+                                }.overlay {
+                                    if tab=="Hình thể" && !compare && settings.straighten==0 && settings.cropRatio==0 {
+                                        ZStack{
+                                            ForEach((settings.bodyShape ?? []).filter{$0.part==shapePart}){anchor in
+                                                Ellipse().stroke(accent,style:StrokeStyle(lineWidth:1.3,dash:[5,4]))
+                                                    .frame(width:2*anchor.rx*min(fitted.width,fitted.height),height:2*anchor.ry*min(fitted.width,fitted.height))
+                                                    .rotationEffect(.radians(-anchor.angle))
+                                                    .position(x:anchor.x*fitted.width,y:(1-anchor.y)*fitted.height)
+                                            }
+                                        }.frame(width:fitted.width,height:fitted.height).allowsHitTesting(false)
                                     }
                                 }.position(x:geo.size.width/2,y:geo.size.height/2)
                         }
@@ -106,13 +129,14 @@ struct PhotoStudio: View {
                         Button { remember(); settings=PhotoSettings(); plan=nil; localFaces=false; compare=false; strength=1; revision=UUID() } label: { Image(systemName:"arrow.counterclockwise") }.disabled(busy)
                     }.padding(12)
                     ScrollView(.horizontal,showsIndicators:false) { HStack(spacing:8) {
-                        ForEach(["AI","Ánh sáng","Màu","Chi tiết","Vùng AI","Bố cục","Xuất"],id:\.self) { item in
-                            Button(item){tab=item;healingMode=false;removalMode=false;glassMode=false;healSource=nil}.font(.subheadline).padding(9).background(tab==item ? accent.opacity(0.2):Color.white.opacity(0.06),in:Capsule()).foregroundStyle(tab==item ? accent:Color.white)
+                        ForEach(["AI","Hình thể","Ánh sáng","Màu","Chi tiết","Vùng AI","Bố cục","Xuất"],id:\.self) { item in
+                            Button(item){tab=item;healingMode=false;removalMode=false;glassMode=false;shapeMode=false;healSource=nil;if item == "Hình thể",settings.bodyShape == nil {Task{await scanBody()}}}.font(.subheadline).padding(9).background(tab==item ? accent.opacity(0.2):Color.white.opacity(0.06),in:Capsule()).foregroundStyle(tab==item ? accent:Color.white)
                         }
                     }.padding(.horizontal,12) }
                     ScrollView {
                         VStack(alignment:.leading,spacing:12) {
                             if tab == "AI" { aiPanel }
+                            if tab == "Hình thể" { bodyShapePanel }
                             if tab == "Ánh sáng" {
                                 control("Phơi sáng",value:$settings.exposure,range:-2...2)
                                 control("Trung độ",value:Binding(get:{settings.midtone ?? 0},set:{settings.midtone=$0}),range:-0.8...1)
@@ -161,7 +185,7 @@ struct PhotoStudio: View {
         .task(id:referenceItem){await matchReference()}
         .task(id:selection) {
             guard let selection else { return }
-            let token=UUID(); revision=token; busy=true; source=nil; original=nil; preview=nil; requestedLook=nil; lookThumbnails=[:]; plan=nil; output=nil; error=""; settings=PhotoSettings(); undo=[]; strength=1; localFaces=true; compare=false; tab="AI"; referenceItem=nil; healingMode=false; removalMode=false; glassMode=false; healSource=nil; neural=false; previewFailed=false
+            let token=UUID(); revision=token; busy=true; source=nil; original=nil; preview=nil; requestedLook=nil; lookThumbnails=[:]; plan=nil; output=nil; error=""; settings=PhotoSettings(); undo=[]; strength=1; localFaces=true; compare=false; tab="AI"; referenceItem=nil; healingMode=false; removalMode=false; glassMode=false; shapeMode=false; shapePart = .chest; healSource=nil; neural=false; previewFailed=false
             do {
                 guard let data=try await selection.loadTransferable(type:Data.self) else { throw PhotoEngineError.invalid }
                 let result=try await Task.detached(priority:.userInitiated) { try IntelligentPhotoEngine.preview(data,settings:PhotoSettings(),faces:[],strength:1) }.value
@@ -271,6 +295,74 @@ struct PhotoStudio: View {
             Slider(value:value,in:range,onEditingChanged:{ editing in if editing { remember() } }).tint(accent)
         }
     }
+    private var bodyShapePanel:some View {
+        VStack(alignment:.leading,spacing:12) {
+            HStack{
+                Text("BODY RESHAPE").font(.headline).foregroundStyle(accent)
+                Spacer()
+                Button{Task{await scanBody()}}label:{Label(shapeScanning ? "Đang nhận diện":"AI nhận diện",systemImage:"figure.stand")}.font(.caption).disabled(shapeScanning || busy)
+            }
+            Text("Thay đổi hình dáng thật trên ảnh: giảm / tăng kích thước từng vùng. Không phải chỉnh màu da.").font(.caption).foregroundStyle(.secondary)
+            LazyVGrid(columns:[GridItem(.adaptive(minimum:76),spacing:6)],spacing:6) {
+                ForEach(BodyShapePart.allCases){part in
+                    Button{
+                        shapePart=part
+                        if !(settings.bodyShape ?? []).contains(where:{$0.part==part}){shapeMode=true;compare=false}
+                    }label:{
+                        VStack(spacing:5){
+                            Text(part.title).font(.caption.weight(.medium)).lineLimit(1)
+                            Text((settings.bodyShape ?? []).contains(where:{$0.part==part}) ? "Có vùng":"Chọn vùng").font(.system(size:9)).foregroundStyle(.secondary)
+                        }.frame(maxWidth:.infinity).padding(.vertical,10)
+                            .background(shapePart==part ? accent.opacity(0.19):Color.white.opacity(0.06),in:RoundedRectangle(cornerRadius:9))
+                            .foregroundStyle(shapePart==part ? accent:Color.white)
+                    }.buttonStyle(.plain)
+                }
+            }
+            let anchors=settings.bodyShape ?? []
+            let selected=anchors.filter{$0.part==shapePart}
+            if !selected.isEmpty{
+                control(shapePart.title+" · "+shapePart.axisTitle,value:Binding(get:{settings.bodyShape?.first(where:{$0.part==shapePart})?.amount ?? 0},set:{v in
+                    settings.bodyShape=settings.bodyShape?.map{a in
+                        var b=a;if b.part==shapePart{b.amount=v};return b
+                    }
+                }),range:-1...1)
+                Text("−100% thu nhỏ · 0 giữ nguyên · +100% mở rộng (giới hạn biến dạng an toàn).").font(.caption2).foregroundStyle(.secondary)
+                Button("Xóa vùng "+shapePart.title){remember();settings.bodyShape=anchors.filter{$0.part != shapePart};shapeMode=true}
+                    .font(.caption)
+            }else{
+                Text("Chưa có vùng \(shapePart.title.lowercased()). Chạm lên vị trí tương ứng trong ảnh để chọn vùng.").font(.caption).foregroundStyle(accent)
+            }
+            Toggle("Chạm ảnh để thêm vùng",isOn:$shapeMode)
+                .disabled(settings.cropRatio != 0 || settings.straighten != 0)
+                .onChange(of:shapeMode){_,on in if on{compare=false;healingMode=false;removalMode=false;glassMode=false}}
+            if shapeMode{
+                control("Bán kính vùng chọn",value:$shapeRadius,range:0.04...0.40)
+                Text("Mỗi lần chạm thêm một vùng. Có thể chọn cả hai tay hoặc hai chân.").font(.caption2).foregroundStyle(.secondary)
+            }
+            if settings.cropRatio != 0 || settings.straighten != 0{Text("Đặt lại cắt/xoay trước khi chọn vị trí mới.").font(.caption).foregroundStyle(.orange)}
+            Button("Đặt lại toàn bộ hình thể"){remember();settings.bodyShape=anchors.map{var a=$0;a.amount=0;return a}}
+                .font(.caption).disabled(anchors.isEmpty)
+            Text("Đường nét nền gần vùng chỉnh cũng có thể thay đổi. Hãy dùng biểu tượng kính lúp để kiểm tra ảnh gốc kích thước đầy đủ.").font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+    @MainActor private func scanBody() async {
+        guard let source,!busy,!shapeScanning else{return}
+        let snapshot=revision
+        shapeScanning=true;busy=true;error=""
+        defer{if revision==snapshot{shapeScanning=false;busy=false}}
+        do{
+            let detected=try await Task.detached(priority:.userInitiated){try BodyReshapeEngine.detect(source)}.value
+            guard revision==snapshot,!Task.isCancelled else{return}
+            // Preserve any existing manual or adjusted regions.
+            var merged=settings.bodyShape ?? []
+            for anchor in detected where !merged.contains(where:{$0.part==anchor.part}){
+                if merged.count<BodyReshapeEngine.maximumAnchors{merged.append(contentsOf:detected.filter{$0.part==anchor.part}.prefix(BodyReshapeEngine.maximumAnchors-merged.count))}
+            }
+            remember();settings.bodyShape=merged
+            if merged.isEmpty{shapeMode=true;error="Không nhận diện đủ khớp. Chạm trực tiếp vào vùng muốn chỉnh."}
+        }catch{if revision==snapshot{error=error.localizedDescription;shapeMode=true}}
+    }
+
     private var regionPanel:some View {
         VStack(alignment:.leading,spacing:10) {
             Text("Chủ thể & hậu cảnh").font(.headline)
@@ -358,10 +450,12 @@ struct PhotoStudio: View {
     }
     @MainActor private func auto() async {
         guard let source,!busy else { return }
-        let token=revision,look=requestedLook; busy=true; error=""
+        let token=revision,look=requestedLook,bodyShape=settings.bodyShape; busy=true; error=""
         do {
             let result=try await Task.detached(priority:.userInitiated) {
-                let plan=try IntelligentPhotoEngine.analyze(source,preset:look)
+                var plan=try IntelligentPhotoEngine.analyze(source,preset:look)
+                var updated=plan.settings;updated.bodyShape=bodyShape
+                plan=PhotoPlan(settings:updated,faces:plan.faces,scene:plan.scene,before:plan.before,after:plan.after,summary:plan.summary,accepted:plan.accepted,pixelChange:plan.pixelChange,aestheticBefore:plan.aestheticBefore,aestheticAfter:plan.aestheticAfter)
                 let rendered=try IntelligentPhotoEngine.preview(source,settings:plan.settings,faces:plan.faces,strength:1)
                 return (plan,rendered)
             }.value
