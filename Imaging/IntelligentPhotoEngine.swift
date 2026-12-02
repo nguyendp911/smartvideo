@@ -222,7 +222,8 @@ enum IntelligentPhotoEngine {
         if s.naturalPortrait==true && s.noise==0 && s.sharpness==0 && strength>0 {
             guarded=NaturalDetailGuard.apply(original:source,graded:retouched,amount:0.82)
         }else{guarded=retouched}
-        return PortraitGlassEngine.apply(guarded,regions:[],spots:s.glassSpots ?? [],strength:strength).cropped(to:bounds)
+        let protected= s.naturalPortrait == true ? PortraitExposureGuard.apply(source:source,edited:guarded) : guarded
+        return PortraitGlassEngine.apply(protected,regions:[],spots:s.glassSpots ?? [],strength:strength).cropped(to:bounds)
     }
 
     static func acceptable(before a: PhotoMetrics, after b: PhotoMetrics, night: Bool) -> Bool {
@@ -309,14 +310,14 @@ enum IntelligentPhotoEngine {
         var best:PhotoPlan?,bestScore=0.0
         for candidate in candidates(before,night:darkScene,portrait:portrait,sunset:sunset) {
             var s=candidate
-            if portrait {s.naturalPortrait=true;s.noise=0;s.sharpness=0}
+            if portrait {s=s.scaled(0.45);s.naturalPortrait=true;s.noise=0;s.sharpness=0}
             try autoreleasepool {
                 let global=apply(source,settings:s)
                 var faces:[FaceAdjustment]=[]
                 for box in boxes {
                     let r=CGRect(x:box.minX*source.extent.width,y:box.minY*source.extent.height,width:box.width*source.extent.width,height:box.height*source.extent.height).intersection(source.extent).integral
                     guard r.width>5,r.height>5,let m=try? inspect(global.cropped(to:r)) else{continue}
-                    let ev=clamp((0.43-m.median)*1.7,0,0.48)
+                    let ev=clamp((0.43-m.median)*0.65,0,0.12)
                     if ev>0.04{faces.append(FaceAdjustment(box:box,exposure:ev))}
                 }
                 let out=try cgImage(apply(source,settings:s,faces:faces)),after=try metrics(out)

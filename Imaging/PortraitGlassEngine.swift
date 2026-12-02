@@ -111,12 +111,12 @@ enum PortraitGlassEngine {
                 let mask=try NeuralRegionEngine.mono(bytes,w:map.width,h:map.height)
                 let amount:Double
                 switch part {
-                case .skin:amount=0.48
-                case .eyes:amount=0.35
+                case .skin:amount=0.32
+                case .eyes:amount=0.14
                 case .brows:amount=0.34
                 case .nose:amount=0.48
-                case .lips:amount=0.26
-                case .hair:amount=0.34
+                case .lips:amount=0.12
+                case .hair:amount=0.18
                 case .neck:amount=0.42
                 case .glasses:amount=0.78
                 case .body,.chest,.shoulders,.arms,.hands,.legs,.torso:amount=0.35
@@ -175,15 +175,15 @@ enum PortraitGlassEngine {
             case .skin:
                 edited=TexturePreserveEngine.retouch(out,amount:v,scale:min(rect.width,rect.height))
             case .eyes:
-                edited=out.applyingFilter("CIExposureAdjust",parameters:[kCIInputEVKey:v*0.10])
+                edited=out.applyingFilter("CIExposureAdjust",parameters:[kCIInputEVKey:v*0.03])
             case .brows:
                 edited=AdaptiveAutoEngine.tone(out,AdaptiveTone(lift:0,shoulder:0,contrast:v*0.13,color:0))
             case .nose:
                 edited=suppress(out,amount:v*0.65)
             case .lips:
-                edited=out.applyingFilter("CIColorControls",parameters:[kCIInputSaturationKey:1+v*0.045])
+                edited=out.applyingFilter("CIColorControls",parameters:[kCIInputSaturationKey:1+v*0.015])
             case .hair:
-                edited=AdaptiveAutoEngine.tone(out,AdaptiveTone(lift:v*0.12,shoulder:v*0.03,contrast:v*0.08,color:0))
+                edited=AdaptiveAutoEngine.tone(out,AdaptiveTone(lift:v*0.03,shoulder:v*0.02,contrast:v*0.025,color:0))
             case .neck,.body,.chest,.shoulders,.arms,.hands,.legs,.torso:
                 edited=TexturePreserveEngine.retouch(out,amount:v,scale:min(rect.width,rect.height)*0.45)
             case .glasses:

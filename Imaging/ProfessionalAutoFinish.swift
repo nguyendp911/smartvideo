@@ -95,7 +95,7 @@ enum ProfessionalAutoFinish {
         let lowLight=night || sunset
         let noise=noiseEstimate(source)
         let flat=original.high-original.low<0.57
-        let local=portrait ? 0.035:(flat ? 0.35:0.24)
+        let local=portrait ? 0.01:(flat ? 0.35:0.24)
         let denoise=portrait ? 0:IntelligentPhotoEngine.clamp((noise-0.010)*18,0,0.30)
         let detail=denoise>0.20 ? 0.10:(portrait ? 0:0.20)
         // Correct only confidently near-neutral scenes, never intentional sunset/night hues.
@@ -104,7 +104,7 @@ enum ProfessionalAutoFinish {
         let b=neutral ? -r:0
         let profile=AutoFinish(localContrast:local,detail:detail,denoise:denoise,castR:r,castB:b)
         guard let originalCG=try? IntelligentPhotoEngine.cgImage(source) else{return plan}
-        let baseline=portrait && requested==nil ? plan:PremiumColorStudio.choose(source,plan:plan,requested:requested)
+        let baseline=portrait ? plan:PremiumColorStudio.choose(source,plan:plan,requested:requested)
         let initialLook=baseline.settings.premiumGrade?.look ?? PremiumColorStudio.recommended(scene:plan.scene,metrics:original)
         let looks:[PremiumLook]=requested.map{[$0]} ?? (portrait ? [.editorial,.natural] : night ? [.nocturne,.natural] : sunset ? [.golden,.natural] : [.natural,.cinematic,.editorial])
         var shortlist:[(PhotoPlan,CGImage,Double)]=[]
@@ -132,7 +132,7 @@ enum ProfessionalAutoFinish {
         // Keep the current safe result in the shortlist as an explicit comparison.
         if baseline.accepted {consider(baseline.settings,baseline.summary)}
         for look in looks {
-            for amount in (requested != nil ? [1.0,0.72]:portrait ? [0.32,0.18]:[0.82,0.55]) {
+            for amount in (requested != nil ? (portrait ? [0.55,0.35]:[1.0,0.72]):portrait ? [0.12,0.06]:[0.82,0.55]) {
                 var s=plan.settings;s.premiumGrade=PremiumGrade(look:look,amount:amount);s.autoFinish=profile
                 consider(s,plan.summary+["Hoàn thiện tương phản cục bộ","Premium · "+look.title])
             }
