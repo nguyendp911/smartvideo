@@ -222,7 +222,7 @@ enum IntelligentPhotoEngine {
         if s.naturalPortrait==true && s.noise==0 && s.sharpness==0 && strength>0 {
             guarded=NaturalDetailGuard.apply(original:source,graded:retouched,amount:0.82)
         }else{guarded=retouched}
-        let protected= s.naturalPortrait == true ? PortraitExposureGuard.apply(source:source,edited:guarded) : guarded
+        let protected = s.naturalPortrait == true ? PortraitExposureGuard.apply(source:source,edited:guarded) : guarded
         return PortraitGlassEngine.apply(protected,regions:[],spots:s.glassSpots ?? [],strength:strength).cropped(to:bounds)
     }
 
