@@ -6,7 +6,7 @@ import Vision
 import CoreVideo
 
 enum PortraitPart:String,Codable,CaseIterable {
-    case skin,eyes,brows,nose,lips,hair,neck,glasses,body
+    case skin,eyes,brows,nose,lips,hair,neck,glasses,body,chest,shoulders,arms,hands,legs,torso
     var title:String {
         switch self {
         case .skin:return "Da mặt"
@@ -18,6 +18,12 @@ enum PortraitPart:String,Codable,CaseIterable {
         case .neck:return "Cổ"
         case .glasses:return "Giảm lóa kính mắt"
         case .body:return "Ánh sáng cơ thể"
+        case .chest:return "Ngực / thân trên"
+        case .shoulders:return "Vai"
+        case .arms:return "Cánh tay"
+        case .hands:return "Bàn tay"
+        case .legs:return "Chân"
+        case .torso:return "Eo / thân người"
         }
     }
     var classes:Set<UInt8>{
@@ -30,7 +36,7 @@ enum PortraitPart:String,Codable,CaseIterable {
         case .lips:return [12,13]
         case .neck:return [14]
         case .hair:return [17]
-        case .body:return []
+        case .body,.chest,.shoulders,.arms,.hands,.legs,.torso:return []
         }
     }
 }
@@ -86,7 +92,7 @@ enum PortraitGlassEngine {
         PortraitRegion(part:part,mask:try png(mask),x:(rect.minX-bounds.minX)/bounds.width,y:(rect.minY-bounds.minY)/bounds.height,width:rect.width/bounds.width,height:rect.height/bounds.height,amount:amount)
     }
     static func detect(_ source:CIImage,boxes:[CGRect])throws->[PortraitRegion]{
-        guard !boxes.isEmpty else{return []}
+        // Body parsing is independent of face visibility.
         let bounds=source.extent
         var results:[PortraitRegion]=[],heads:[CGRect]=[]
         for box in boxes.prefix(4){
@@ -95,17 +101,17 @@ enum PortraitGlassEngine {
             let center=CGPoint(x:bounds.minX+box.midX*bounds.width,y:bounds.minY+box.midY*bounds.height)
             let size=max(w,h)*1.8
             let rect=CGRect(x:center.x-size/2,y:center.y-size*0.54,width:size,height:size).integral
-            let map=try parse(source.clampedToExtent().cropped(to:rect))
+            guard let map=try? parse(source.clampedToExtent().cropped(to:rect)) else{continue}
             guard map.bytes.filter({$0==1}).count>map.bytes.count/50 else{continue}
             heads.append(rect)
-            for part in PortraitPart.allCases where part != .body {
+            for part in PortraitPart.allCases where !part.classes.isEmpty {
                 let classes=part.classes
                 let bytes=map.bytes.map{classes.contains($0) ? UInt8(255):UInt8(0)}
                 guard bytes.filter({$0==255}).count>max(16,map.bytes.count/1500) else{continue}
                 let mask=try NeuralRegionEngine.mono(bytes,w:map.width,h:map.height)
                 let amount:Double
                 switch part {
-                case .skin:amount=0.64
+                case .skin:amount=0.62
                 case .eyes:amount=0.52
                 case .brows:amount=0.34
                 case .nose:amount=0.48
@@ -113,27 +119,15 @@ enum PortraitGlassEngine {
                 case .hair:amount=0.50
                 case .neck:amount=0.42
                 case .glasses:amount=0.78
-                case .body:amount=0.35
+                case .body,.chest,.shoulders,.arms,.hands,.legs,.torso:amount=0.35
                 }
                 results.append(try make(part,mask:mask,rect:rect,bounds:bounds,amount:amount))
             }
         }
-        // Person segmentation; body is not a skin mask. Exclude the detected head crops.
-        if !heads.isEmpty {
-            let request=VNGeneratePersonSegmentationRequest()
-            request.qualityLevel = .accurate
-            request.outputPixelFormat=kCVPixelFormatType_OneComponent8
-            let handler=VNImageRequestHandler(cgImage:try IntelligentPhotoEngine.cgImage(source),options:[:])
-            if (try? handler.perform([request])) != nil,let pixel=request.results?.first?.pixelBuffer {
-                var mask=NeuralRegionEngine.fit(CIImage(cvPixelBuffer:pixel),to:bounds)
-                for head in heads {
-                    let black=CIImage(color:.black).cropped(to:head.intersection(bounds))
-                    mask=black.composited(over:mask).cropped(to:bounds)
-                }
-                let small=IntelligentPhotoEngine.resize(mask,limit:384)
-                results.append(try make(.body,mask:small,rect:bounds,bounds:bounds,amount:0.35))
-            }
-        }
+        // Keep exposed body skin separate from face/neck masks without removing
+        // shoulders or chest inside the wider face-parsing crop.
+        let excluded=boxes.map{b in CGRect(x:b.minX*bounds.width,y:b.minY*bounds.height,width:b.width*bounds.width,height:b.height*bounds.height)}
+        results.append(contentsOf:BodySkinEngine.regions(source,exclude:excluded))
         return results
     }
     // Suppress specular/veiling glare, preserving dark details. Not blind layer separation.
@@ -173,15 +167,13 @@ enum PortraitGlassEngine {
             let rect=CGRect(x:bounds.minX+region.x*bounds.width,y:bounds.minY+region.y*bounds.height,width:region.width*bounds.width,height:region.height*bounds.height)
             let roi=rect.intersection(bounds)
             guard roi.width>0,roi.height>0 else{continue}
-            let padded=NeuralRegionEngine.fit(raw,to:rect).composited(over:CIImage(color:.black).cropped(to:bounds)).cropped(to:bounds)
-            let mask=padded.clampedToExtent().applyingFilter("CIGaussianBlur",parameters:[kCIInputRadiusKey:max(0.5,min(rect.width,rect.height)*0.004)]).cropped(to:bounds)
+            let mask=TexturePreserveEngine.safeMask(raw,to:rect,bounds:bounds)
             let v=region.amount
             // Avoid changing facial proportions. All operations are confined to parsed masks.
             let edited:CIImage
             switch region.part {
             case .skin:
-                let soft=out.applyingFilter("CINoiseReduction",parameters:["inputNoiseLevel":v*0.028,"inputSharpness":0.65])
-                edited=AdaptiveAutoEngine.tone(soft,AdaptiveTone(lift:v*0.095,shoulder:v*0.09,contrast:0,color:0))
+                edited=TexturePreserveEngine.retouch(out,amount:v,scale:min(rect.width,rect.height))
             case .eyes:
                 edited=out.applyingFilter("CISharpenLuminance",parameters:[kCIInputSharpnessKey:v*0.25]).applyingFilter("CIExposureAdjust",parameters:[kCIInputEVKey:v*0.15])
             case .brows:
@@ -192,8 +184,8 @@ enum PortraitGlassEngine {
                 edited=out.applyingFilter("CIVibrance",parameters:["inputAmount":v*0.23]).applyingFilter("CIColorControls",parameters:[kCIInputSaturationKey:1+v*0.15])
             case .hair:
                 edited=AdaptiveAutoEngine.tone(out,AdaptiveTone(lift:v*0.12,shoulder:v*0.03,contrast:v*0.08,color:0))
-            case .neck,.body:
-                edited=AdaptiveAutoEngine.tone(out,AdaptiveTone(lift:v*0.10,shoulder:v*0.07,contrast:0,color:0))
+            case .neck,.body,.chest,.shoulders,.arms,.hands,.legs,.torso:
+                edited=TexturePreserveEngine.retouch(out,amount:v,scale:min(rect.width,rect.height)*0.45)
             case .glasses:
                 edited=suppress(out,amount:v)
             }

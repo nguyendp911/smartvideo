@@ -41,6 +41,9 @@ struct PhotoStudio: View {
     @State private var neuralScale=2
     @State private var styleCount=PersonalStyle.load().count
     @State private var previewFailed=false
+    @State private var fullResolutionReview=false
+    @State private var reviewImage:UIImage?
+    @State private var reviewBusy=false
     @State private var revision = UUID()
     private struct EditSnapshot { let settings: PhotoSettings; let plan: PhotoPlan?; let strength: Double; let localFaces: Bool }
     @State private var undo: [EditSnapshot] = []
@@ -97,7 +100,8 @@ struct PhotoStudio: View {
                     HStack {
                         Button { compare.toggle() } label: { Label(compare ? "Xem ảnh đã chỉnh" : "Xem ảnh gốc",systemImage:"rectangle.split.2x1") }.buttonStyle(.bordered).tint(accent)
                         Spacer()
-                        if rendering { ProgressView().controlSize(.small) }
+                        if rendering || reviewBusy { ProgressView().controlSize(.small) }
+                        Button{Task{await inspectFullResolution()}}label:{Image(systemName:"magnifyingglass").accessibilityLabel("Kiểm tra ảnh độ phân giải gốc")}.disabled(busy || rendering || reviewBusy || exporting || previewFailed)
                         Button { if let last = undo.popLast() { settings=last.settings; plan=last.plan; strength=last.strength; localFaces=last.localFaces; revision=UUID() } } label: { Image(systemName:"arrow.uturn.backward") }.disabled(undo.isEmpty || busy)
                         Button { remember(); settings=PhotoSettings(); plan=nil; localFaces=false; compare=false; strength=1; revision=UUID() } label: { Image(systemName:"arrow.counterclockwise") }.disabled(busy)
                     }.padding(12)
@@ -153,6 +157,7 @@ struct PhotoStudio: View {
             .toolbar(.hidden,for:.navigationBar)
         }
         .sheet(isPresented:$batch){BatchStudio()}
+        .sheet(isPresented:$fullResolutionReview){if let reviewImage{FullResolutionReview(image:reviewImage)} }
         .task(id:referenceItem){await matchReference()}
         .task(id:selection) {
             guard let selection else { return }
@@ -233,6 +238,13 @@ struct PhotoStudio: View {
             else if requestedLook != nil && !busy{Text("Preset chưa vượt kiểm tra chất lượng trên ảnh này.").font(.caption).foregroundStyle(.orange)}
             control("Cường độ",value:$strength,range:0...1)
             if let plan {
+                if let regions=settings.portraitRegions,!regions.isEmpty {
+                    DisclosureGroup("Retouch theo vùng đã nhận diện") {
+                        ForEach(PortraitPart.allCases.filter{part in regions.contains{$0.part==part}},id:\.self){part in
+                            control(part.title,value:Binding(get:{settings.portraitRegions?.first(where:{$0.part==part})?.amount ?? 0},set:{v in settings.portraitRegions=settings.portraitRegions?.map{r in r.part==part ? PortraitRegion(part:r.part,mask:r.mask,x:r.x,y:r.y,width:r.width,height:r.height,amount:v):r}}),range:0...1)
+                        }
+                    }.tint(accent)
+                }
                 HStack { Text(plan.scene).font(.subheadline.weight(.medium)); Spacer(); Label(plan.accepted ? "Đã chỉnh ảnh" : "Không có đề xuất tốt hơn",systemImage:plan.accepted ? "checkmark.shield" : "shield").font(.caption).foregroundStyle(accent) }
                 Text(plan.summary.isEmpty ? "Ảnh được giữ nguyên vì không tìm được phương án cải thiện an toàn. Bạn vẫn có thể chỉnh tay." : plan.summary.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
                 if let before=plan.aestheticBefore,let after=plan.aestheticAfter {Text(String(format:"Vision thẩm mỹ: %.2f → %.2f",before,after)).font(.caption).foregroundStyle(accent)}
@@ -327,6 +339,22 @@ struct PhotoStudio: View {
             }
             Text("Xuất SDR sRGB, giữ kích thước gốc khi chọn Gốc, không sao chép GPS hoặc EXIF.").font(.caption).foregroundStyle(.secondary)
         }
+    }
+    @MainActor private func inspectFullResolution() async {
+        guard let source,!reviewBusy else{return}
+        let snapshot=key,faces=faces,isOriginal=compare
+        reviewBusy=true;error=""
+        defer{reviewBusy=false}
+        do {
+            let image=try await Task.detached(priority:.userInitiated) {
+                let im=try IntelligentPhotoEngine.image(source)
+                // Keep memory bounded instead of silently downsampling the review.
+                guard im.extent.width*im.extent.height<=Double(NeuralRestoration.maximumPixels()) else{throw PhotoEngineError.modelTooLarge}
+                return try IntelligentPhotoEngine.preview(source,settings:isOriginal ? PhotoSettings():snapshot.settings,faces:isOriginal ? []:faces,strength:isOriginal ? 1:snapshot.strength,limit:100000)
+            }.value
+            guard key==snapshot,compare==isOriginal else{return}
+            reviewImage=image;fullResolutionReview=true
+        }catch{self.error=error.localizedDescription}
     }
     @MainActor private func auto() async {
         guard let source,!busy else { return }

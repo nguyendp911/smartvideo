@@ -95,9 +95,9 @@ enum ProfessionalAutoFinish {
         let lowLight=night || sunset
         let noise=noiseEstimate(source)
         let flat=original.high-original.low<0.57
-        let local=portrait ? 0.20:(flat ? 0.47:0.32)
-        let denoise=IntelligentPhotoEngine.clamp((noise-0.010)*28,0,0.52)
-        let detail=denoise>0.20 ? 0.12:(portrait ? 0.16:0.32)
+        let local=portrait ? 0.10:(flat ? 0.35:0.24)
+        let denoise=portrait ? 0:IntelligentPhotoEngine.clamp((noise-0.010)*18,0,0.30)
+        let detail=denoise>0.20 ? 0.10:(portrait ? 0.04:0.20)
         // Correct only confidently near-neutral scenes, never intentional sunset/night hues.
         let neutral=original.neutralCoverage>0.34 && !lowLight && !portrait
         let r=neutral ? IntelligentPhotoEngine.clamp(-original.neutralRedBlue*0.75,-0.07,0.07):0

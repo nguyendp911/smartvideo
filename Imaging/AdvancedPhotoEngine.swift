@@ -40,7 +40,7 @@ enum AdvancedPhotoEngine {
         let faces=(req.results ?? []).filter{$0.confidence>0.6}.prefix(5)
         guard !faces.isEmpty else{throw PhotoEngineError.noSubject}
         let r=source.extent
-        let smooth=graded.applyingFilter("CINoiseReduction",parameters:["inputNoiseLevel":amount*0.025,"inputSharpness":0.55]).cropped(to:r)
+        let smooth=TexturePreserveEngine.retouch(graded,amount:amount,scale:min(r.width,r.height)*0.4)
         var out=graded
         for face in faces {
             let b=face.boundingBox

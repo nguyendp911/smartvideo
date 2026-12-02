@@ -281,3 +281,5 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+MediaPipe Selfie Multiclass, Google AI Edge, Core ML FP16 conversion massimoYao/supershot-beauty-coreml, Apache-2.0. https://huggingface.co/massimoYao/supershot-beauty-coreml

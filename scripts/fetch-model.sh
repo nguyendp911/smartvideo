@@ -60,3 +60,18 @@ f8ed756e7942f4b3dddffb392314227a84b1e565 model.espresso.weights
 480c3e7aeb3c4de56b468b02ca0b97fbf1b4a498 model/coremldata.bin
 43f65327944a434d36d3e342c2b1a9aebfd18d49 neural_network_optionals/coremldata.bin
 FACE_FILES
+
+# MediaPipe multiclass skin model, Apache-2.0 Core ML conversion. SHA-256 pins the exact archive.
+mkdir -p "$TMP/body"
+curl -fL --retry 3 --max-time 300 'https://huggingface.co/massimoYao/supershot-beauty-coreml/resolve/main/BeautyModels.mlpackage.zip' -o "$TMP/body.zip"
+echo "8bf15090f38ffab66f18d249789acf59d458de154d802bb2ae3ec004558a4c62  $TMP/body.zip" | shasum -a 256 -c -
+unzip -q "$TMP/body.zip" -d "$TMP/body"
+find "$TMP/body" -name '*.mlpackage' -print
+BODY="$(find "$TMP/body" -type d \( -iname '*selfie*.mlpackage' -o -iname '*segment*.mlpackage' -o -iname '*skin*.mlpackage' \) -not -path '*/__MACOSX/*' -print -quit)"
+test -n "$BODY"
+mkdir -p "$TMP/bodycompiled"
+xcrun coremlcompiler compile "$BODY" "$TMP/bodycompiled"
+BODY_COMPILED="$(find "$TMP/bodycompiled" -maxdepth 1 -type d -name '*.mlmodelc' -print -quit)"
+test -n "$BODY_COMPILED"
+rm -rf NeuralAssets/BodySkin.mlmodelc
+mv "$BODY_COMPILED" NeuralAssets/BodySkin.mlmodelc

@@ -268,7 +268,7 @@ enum IntelligentPhotoEngine {
         if a.high>0.91{tone.exposure*=0.35}
         if a.saturation>0.055 && a.saturation<0.32{tone.vibrance=portrait || night ? 0.11:0.23;tone.saturation=portrait ? 1.035:1.08}
         if a.saturation>0.42{tone.saturation=0.94}
-        tone.sharpness=a.detail>0.015 ? 0.22:0.05
+        tone.sharpness=portrait ? 0:(a.detail>0.015 ? 0.15:0.03)
         if a.neutralCoverage>0.27 && !portrait && !night && !sunset {tone.warmth=base.warmth;tone.tint=base.tint}
         var clean=tone;clean.vibrance=0;clean.saturation=1;clean.sharpness=0;clean.warmth=0;clean.tint=0
         var gamma=clean;gamma.exposure=0
@@ -277,11 +277,11 @@ enum IntelligentPhotoEngine {
         var colorOnly=PhotoSettings()
         if a.saturation>0.055 && a.saturation<0.32{colorOnly.saturation=portrait ? 1.05:1.12;colorOnly.vibrance=portrait ? 0.12:0.25}
         else if a.saturation>0.42{colorOnly.saturation=0.92}
-        colorOnly.sharpness=a.detail>0.015 ? 0.25:0.08
+        colorOnly.sharpness=portrait ? 0:(a.detail>0.015 ? 0.15:0.04)
         if a.median>0.34 && a.median<0.60 && a.high-a.low<0.62 && a.high-a.low>0.13{colorOnly.contrast=1.09}
         var polished=tone
         if abs(gap)<0.13 && a.high-a.low<0.62 && a.high-a.low>0.13{polished.contrast=1.10}
-        let adaptive=AdaptiveAutoEngine.profiles(a,night:night,portrait:portrait,sunset:sunset).map{p -> PhotoSettings in var s=PhotoSettings();s.adaptiveTone=p;s.sharpness=a.detail>0.015 ? 0.16:0;return s}
+        let adaptive=AdaptiveAutoEngine.profiles(a,night:night,portrait:portrait,sunset:sunset).map{p -> PhotoSettings in var s=PhotoSettings();s.adaptiveTone=p;s.sharpness=portrait ? 0:(a.detail>0.015 ? 0.12:0);return s}
         return adaptive+[polished,tone,clean,gamma,exposure,base,colorOnly].flatMap{ s in [1.0,0.72,0.42].map{s.scaled($0)}}
     }
     static func analyze(_ data: Data, preset:PremiumLook?=nil) throws -> PhotoPlan {
