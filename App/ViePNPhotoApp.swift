@@ -25,7 +25,7 @@ struct PhotoStudio: View {
     @State private var rendering = false
     @State private var error = ""
     @State private var output: URL?
-    @State private var format = "JPEG"
+    @State private var format = "PNG16"
     @State private var size = 100000
     @State private var tab = "AI"
     @State private var batch=false
@@ -199,7 +199,7 @@ struct PhotoStudio: View {
             let results=await Task.detached(priority:.utility){PremiumColorStudio.thumbnails(image)}.value
             if !Task.isCancelled,original === image{lookThumbnails=results}
         }
-        .onChange(of:format) { _,_ in output=nil }
+        .onChange(of:format) { _,v in output=nil;if v=="PNG16"{neural=false} }
         .onChange(of:size) { _,_ in output=nil }
         .onChange(of:neural) { _,_ in output=nil }
         .onChange(of:neuralScale) { _,_ in output=nil }
@@ -416,9 +416,9 @@ struct PhotoStudio: View {
     }
     private var exportPanel: some View {
         VStack(alignment:.leading,spacing:10) {
-            Picker("Định dạng",selection:$format) { ForEach(["JPEG","HEIC","PNG"],id:\.self) { Text($0) } }.pickerStyle(.segmented)
+            Picker("Định dạng",selection:$format) { ForEach(["PNG16","PNG","JPEG","HEIC"],id:\.self) { Text($0=="PNG16" ? "PNG 16-bit":$0).tag($0) } }.pickerStyle(.segmented)
             Picker("Kích thước",selection:$size) { Text("Gốc").tag(100000); Text("4096 px").tag(4096); Text("2048 px").tag(2048); Text("1024 px").tag(1024) }
-            Toggle("Real-ESRGAN phục hồi AI",isOn:$neural).disabled(!NeuralRestoration.available)
+            Toggle("Real-ESRGAN (tùy chọn tái tạo chi tiết)",isOn:$neural).disabled(!NeuralRestoration.available || format=="PNG16")
             if neural {
                 Picker("Hệ số",selection:$neuralScale){Text("1× phục hồi").tag(1);Text("2×").tag(2);Text("4×").tag(4)}.pickerStyle(.segmented)
                 Text("Xử lý ảnh gốc theo từng ô; 1× giữ kích thước, 2× và 4× tăng độ phân giải. Ngân sách đầu ra: \(NeuralRestoration.maximumPixels()/1_000_000) MP.").font(.caption)
@@ -429,7 +429,7 @@ struct PhotoStudio: View {
                 ShareLink(item:output) { Label("Chia sẻ / Lưu vào Tệp",systemImage:"square.and.arrow.up") }
                 Button { Task { await save(output) } } label: { Label("Lưu vào ứng dụng Ảnh",systemImage:"square.and.arrow.down") }
             }
-            Text("Xuất SDR sRGB, giữ kích thước gốc khi chọn Gốc, không sao chép GPS hoặc EXIF.").font(.caption).foregroundStyle(.secondary)
+            Text("PNG 16-bit: giữ chuyển sắc, không nén mất dữ liệu, không tạo chi tiết AI. Gốc giữ kích thước nguồn (trừ cắt ảnh). Ảnh nguồn đã mất chi tiết không thể phục hồi chính xác. SDR sRGB.").font(.caption).foregroundStyle(.secondary)
         }
     }
     @MainActor private func inspectFullResolution() async {
@@ -469,7 +469,7 @@ struct PhotoStudio: View {
         let snapshot=key,f=faces,fmt=format,sz=size,ai=neural,multiplier=neuralScale
         defer { exporting=false }
         do {
-            let url=try await Task.detached(priority:.userInitiated) { try IntelligentPhotoEngine.export(source,settings:snapshot.settings,faces:f,strength:snapshot.strength,format:fmt,limit:sz,quality:0.96,neural:ai,neuralScale:multiplier) }.value
+            let url=try await Task.detached(priority:.userInitiated) { try IntelligentPhotoEngine.export(source,settings:snapshot.settings,faces:f,strength:snapshot.strength,format:fmt,limit:sz,quality:1.0,neural:ai,neuralScale:multiplier) }.value
             if key==snapshot && neural==ai && neuralScale==multiplier && size==sz && format==fmt { output=url } else { try? FileManager.default.removeItem(at:url) }
         } catch { self.error=error.localizedDescription }
     }

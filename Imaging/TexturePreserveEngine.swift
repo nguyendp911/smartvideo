@@ -16,8 +16,8 @@ enum TexturePreserveEngine {
             float bright=smoothstep(0.45,0.88,lum);
             float dark=smoothstep(0.08,0.22,lum)*(1.0-smoothstep(0.30,0.58,lum));
             float gate=1.0-smoothstep(0.08,0.22,length(lo-base));
-            vec3 balance=clamp(base-lo,vec3(-0.045),vec3(0.045))*0.36*gate;
-            vec3 delta=amount*(balance+vec3(0.025*dark-0.085*bright));
+            vec3 balance=clamp(base-lo,vec3(-0.025),vec3(0.025))*0.24*gate;
+            vec3 delta=amount*(balance+vec3(0.016*dark-0.045*bright));
             // Apply the same low-frequency shift to the unfiltered source. Respect
             // gamut headroom and preserve already-existing pores and fine hairs.
             vec3 out=clamp(rgb+delta,0.0,1.0);

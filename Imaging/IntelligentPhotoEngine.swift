@@ -11,6 +11,7 @@ struct PhotoSettings: Equatable, Codable {
     var adaptiveTone:AdaptiveTone?=nil
     var premiumGrade:PremiumGrade?=nil
     var autoFinish:AutoFinish?=nil
+    var naturalPortrait:Bool?=nil
     var portraitRegions:[PortraitRegion]?=nil
     var bodyShape:[BodyShapeAnchor]?=nil
     var glassSpots:[GlassSpot]?=nil
@@ -99,7 +100,7 @@ enum PhotoEngineError: LocalizedError {
 }
 
 enum IntelligentPhotoEngine {
-    private static let context = CIContext(options: [.cacheIntermediates: false])
+    private static let context = CIContext(options: [.cacheIntermediates: false, .workingFormat: CIFormat.RGBAh])
     private static let color = CGColorSpace(name: CGColorSpace.sRGB)!
     static func clamp(_ x: Double, _ low: Double, _ high: Double) -> Double { min(high, max(low, x)) }
 
@@ -214,7 +215,14 @@ enum IntelligentPhotoEngine {
         }
         let local=AdaptiveAutoEngine.applyRegions(out,s.autoRegions ?? [])
         let finished=ProfessionalAutoFinish.apply(PremiumColorStudio.apply(local,s.premiumGrade),s.autoFinish)
-        return PortraitGlassEngine.apply(finished,regions:s.portraitRegions ?? [],spots:s.glassSpots ?? [],strength:strength).cropped(to:bounds)
+        let retouched=PortraitGlassEngine.apply(finished,regions:s.portraitRegions ?? [],spots:[],strength:strength).cropped(to:bounds)
+        // Guard only automatic portrait results; respect explicit manual noise
+        // reduction, sharpening and targeted glare correction.
+        let guarded:CIImage
+        if s.naturalPortrait==true && s.noise==0 && s.sharpness==0 && strength>0 {
+            guarded=NaturalDetailGuard.apply(original:source,graded:retouched,amount:0.82)
+        }else{guarded=retouched}
+        return PortraitGlassEngine.apply(guarded,regions:[],spots:s.glassSpots ?? [],strength:strength).cropped(to:bounds)
     }
 
     static func acceptable(before a: PhotoMetrics, after b: PhotoMetrics, night: Bool) -> Bool {
@@ -299,7 +307,9 @@ enum IntelligentPhotoEngine {
         let darkScene=night || sunset,portrait = !boxes.isEmpty
         let baseline=loss(before,reference:before,night:darkScene,portrait:portrait)
         var best:PhotoPlan?,bestScore=0.0
-        for s in candidates(before,night:darkScene,portrait:portrait,sunset:sunset) {
+        for candidate in candidates(before,night:darkScene,portrait:portrait,sunset:sunset) {
+            var s=candidate
+            if portrait {s.naturalPortrait=true;s.noise=0;s.sharpness=0}
             try autoreleasepool {
                 let global=apply(source,settings:s)
                 var faces:[FaceAdjustment]=[]
@@ -335,7 +345,8 @@ enum IntelligentPhotoEngine {
         }
         // Refine only the winning global recipe using actual segmented regions. Keep the
         // same masks for preview and full-resolution export, avoiding inconsistent segmentation.
-        let global=best ?? PhotoPlan(settings:PhotoSettings(),faces:[],scene:scene,before:before,after:before,summary:[],accepted:false)
+        var neutral=PhotoSettings();neutral.naturalPortrait=portrait
+        let global=best ?? PhotoPlan(settings:neutral,faces:[],scene:scene,before:before,after:before,summary:[],accepted:false)
         let graded=apply(source,settings:global.settings,faces:global.faces)
         let edits=AdaptiveAutoEngine.regions(source,graded:graded,night:darkScene,sunset:sunset)
         if !edits.isEmpty {
@@ -374,15 +385,34 @@ enum IntelligentPhotoEngine {
 
     static func export(_ data: Data, settings: PhotoSettings, faces: [FaceAdjustment], strength: Double, format: String, limit: Int, quality: Double, neural: Bool = false, neuralScale:Int = 4) throws -> URL {
         let im = resize(try image(data),limit:limit)
-        let rendered = try cgImage(processed(im,settings:settings,faces:faces,strength:strength))
-        let cg = neural ? try NeuralRestoration.upscale(rendered,scale:neuralScale) : rendered
-        let type: UTType = format == "PNG" ? .png : format == "HEIC" ? .heic : .jpeg
-        let ext = format == "PNG" ? "png" : format == "HEIC" ? "heic" : "jpg"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ViePN-"+UUID().uuidString).appendingPathExtension(ext)
-        guard let dest = CGImageDestinationCreateWithURL(url as CFURL,type.identifier as CFString,1,nil) else { throw PhotoEngineError.write }
-        let tags: [String:Any] = [kCGImagePropertyOrientation as String:1,kCGImageDestinationLossyCompressionQuality as String:clamp(quality,0.5,1)]
+        let final=try processed(im,settings:settings,faces:faces,strength:strength)
+        let highPrecision=format=="PNG16" && !neural
+        let cg:CGImage
+        if highPrecision {
+            guard let image=context.createCGImage(final,from:final.extent.integral,format:.RGBA16,colorSpace:color) else{throw PhotoEngineError.render}
+            cg=image
+        }else{
+            let rendered=try cgImage(final)
+            cg=neural ? try NeuralRestoration.upscale(rendered,scale:neuralScale) : rendered
+        }
+        let png=format=="PNG" || format=="PNG16"
+        // A neural reconstruction is 8-bit; do not claim it is a 16-bit original.
+        guard !(format=="PNG16" && neural) else{throw PhotoEngineError.modelInput}
+        let type:UTType=png ? .png:format=="HEIC" ? .heic:.jpeg
+        let ext=png ? "png":format=="HEIC" ? "heic":"jpg"
+        let url=FileManager.default.temporaryDirectory.appendingPathComponent("ViePN-"+UUID().uuidString).appendingPathExtension(ext)
+        guard let dest=CGImageDestinationCreateWithURL(url as CFURL,type.identifier as CFString,1,nil) else{throw PhotoEngineError.write}
+        var tags:[String:Any]=[kCGImagePropertyOrientation as String:1]
+        if !png{tags[kCGImageDestinationLossyCompressionQuality as String]=clamp(quality,0.5,1)}
         CGImageDestinationAddImage(dest,cg,tags as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else { try? FileManager.default.removeItem(at:url); throw PhotoEngineError.write }
+        guard CGImageDestinationFinalize(dest) else{try? FileManager.default.removeItem(at:url);throw PhotoEngineError.write}
+        // Verify the actual encoded file, not a preview or an intermediate bitmap.
+        guard let encoded=CGImageSourceCreateWithURL(url as CFURL,nil),
+              let props=CGImageSourceCopyPropertiesAtIndex(encoded,0,nil) as? [String:Any],
+              (props[kCGImagePropertyPixelWidth as String] as? NSNumber)?.intValue==cg.width,
+              (props[kCGImagePropertyPixelHeight as String] as? NSNumber)?.intValue==cg.height,
+              !highPrecision || (props[kCGImagePropertyDepth as String] as? NSNumber)?.intValue==16
+        else{try? FileManager.default.removeItem(at:url);throw PhotoEngineError.write}
         return url
     }
 }

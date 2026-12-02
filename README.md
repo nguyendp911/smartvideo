@@ -57,3 +57,8 @@ Ten distinct authored 33³ sRGB 3D LUTs, with nonlinear tonal response, split to
 ## 6.1 — Body Reshape (geometry)
 - Dedicated Hình thể tab with chest, shoulders, waist, hips, arms, hands, legs and neck geometry controls. Independent zero-centered amount per part; automatic pose landmarks propose editable regions and manual taps work when detection fails. No unsolicited body reshaping.
 - Compact, smooth inverse warp composed into a single sampling pass on original resolution, before final rotation/crop. Zero is identity, outside support is unchanged; local background deformation can still occur. Full-res review and undo remain available. Existing color/texture retouch is independent.
+
+## 6.2 — Natural Detail Guard and verified export
+- Automatic portrait recipes retain original pixel-scale detail using a bounded low-frequency grade correction, with edge protection. No automatic eye sharpening; lower lip saturation and skin correction, lower automatic portrait LUT intensity. Explicit user edits remain available. The detail guard is heuristic, not a learned photorealism model; it cannot restore source detail already lost.
+- Core Image half-float working intermediates and default lossless 16-bit PNG export, actual encoded dimension/depth validation. PNG16 excludes optional 8-bit Real-ESRGAN reconstruction. JPEG/HEIC remain available. Original-size processing remains unchanged; no screenshot or preview-based export.
+- Native pixel contrast and actual exported file tests plus real-photo comparison attachments. No private user image uploaded.

@@ -91,20 +91,20 @@ enum ProfessionalAutoFinish {
     }
     static func finish(_ source:CIImage,plan:PhotoPlan,requested:PremiumLook?)->PhotoPlan {
         let original=plan.before
-        let portrait=plan.scene=="Chân dung",night=plan.scene=="Phố đêm",sunset=plan.scene=="Hoàng hôn"
+        let portrait=plan.settings.naturalPortrait==true || plan.scene=="Chân dung",night=plan.scene=="Phố đêm",sunset=plan.scene=="Hoàng hôn"
         let lowLight=night || sunset
         let noise=noiseEstimate(source)
         let flat=original.high-original.low<0.57
-        let local=portrait ? 0.10:(flat ? 0.35:0.24)
+        let local=portrait ? 0.035:(flat ? 0.35:0.24)
         let denoise=portrait ? 0:IntelligentPhotoEngine.clamp((noise-0.010)*18,0,0.30)
-        let detail=denoise>0.20 ? 0.10:(portrait ? 0.04:0.20)
+        let detail=denoise>0.20 ? 0.10:(portrait ? 0:0.20)
         // Correct only confidently near-neutral scenes, never intentional sunset/night hues.
         let neutral=original.neutralCoverage>0.34 && !lowLight && !portrait
         let r=neutral ? IntelligentPhotoEngine.clamp(-original.neutralRedBlue*0.75,-0.07,0.07):0
         let b=neutral ? -r:0
         let profile=AutoFinish(localContrast:local,detail:detail,denoise:denoise,castR:r,castB:b)
         guard let originalCG=try? IntelligentPhotoEngine.cgImage(source) else{return plan}
-        let baseline=PremiumColorStudio.choose(source,plan:plan,requested:requested)
+        let baseline=portrait && requested==nil ? plan:PremiumColorStudio.choose(source,plan:plan,requested:requested)
         let initialLook=baseline.settings.premiumGrade?.look ?? PremiumColorStudio.recommended(scene:plan.scene,metrics:original)
         let looks:[PremiumLook]=requested.map{[$0]} ?? (portrait ? [.editorial,.natural] : night ? [.nocturne,.natural] : sunset ? [.golden,.natural] : [.natural,.cinematic,.editorial])
         var shortlist:[(PhotoPlan,CGImage,Double)]=[]
@@ -119,7 +119,7 @@ enum ProfessionalAutoFinish {
                 // but must not introduce substantial new clipping or flatten the image.
                 let before=baseline.after
                 guard m.clippedLight<=before.clippedLight+0.012,m.clippedDark<=before.clippedDark+0.012,
-                      m.detail>=before.detail*0.75,abs(m.median-before.median)<0.10,
+                      m.detail>=before.detail*(portrait ? 0.91:0.75),abs(m.median-before.median)<(portrait && requested==nil ? 0.055:0.10),
                       (requested != nil || m.saturation<=before.saturation+0.08) else{return}
                 let cost=IntelligentPhotoEngine.loss(m,reference:original,night:lowLight,portrait:portrait)
                 let score = -cost + min(0.045,max(0,m.detail-before.detail))*0.75
@@ -132,7 +132,7 @@ enum ProfessionalAutoFinish {
         // Keep the current safe result in the shortlist as an explicit comparison.
         if baseline.accepted {consider(baseline.settings,baseline.summary)}
         for look in looks {
-            for amount in (requested != nil ? [1.0,0.72]:[0.82,0.55]) {
+            for amount in (requested != nil ? [1.0,0.72]:portrait ? [0.32,0.18]:[0.82,0.55]) {
                 var s=plan.settings;s.premiumGrade=PremiumGrade(look:look,amount:amount);s.autoFinish=profile
                 consider(s,plan.summary+["Hoàn thiện tương phản cục bộ","Premium · "+look.title])
             }
