@@ -30,6 +30,7 @@ jobs:
           test -d "$APP/NeuralAssets/LaMa.mlmodelc"
           test -d "$APP/NeuralAssets/FaceParsing.mlmodelc"
           test -d "$APP/NeuralAssets/BodySkin.mlmodelc"
+          test -d "$APP/NeuralAssets/DeJPEG.mlmodelc"
           if codesign -d "$APP/ViePNPhoto" >/dev/null 2>&1; then codesign --remove-signature "$APP/ViePNPhoto"; fi
           mkdir Payload
           ditto "$APP" Payload/ViePNPhoto.app

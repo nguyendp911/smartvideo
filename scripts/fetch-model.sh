@@ -75,3 +75,14 @@ BODY_COMPILED="$(find "$TMP/bodycompiled" -maxdepth 1 -type d -name '*.mlmodelc'
 test -n "$BODY_COMPILED"
 rm -rf NeuralAssets/BodySkin.mlmodelc
 mv "$BODY_COMPILED" NeuralAssets/BodySkin.mlmodelc
+
+# RealPLKSR 1xDeJPG — Philip Hofmann (Phips), Core ML conversion 333i, CC BY 4.0.
+mkdir -p "$TMP/dejpeg"
+curl -fL --retry 3 --max-time 300 'https://huggingface.co/333i/1xDeJPG_realplksr_otf-coreml-ios/resolve/2f82085/1xDeJPG_realplksr_otf_512_coreml_compiled.zip' -o "$TMP/dejpeg.zip"
+echo "35f0a40a72a949b63b7f83cbb2426571e2d0cbb9309d8f800af6dc085d66bc03  $TMP/dejpeg.zip" | shasum -a 256 -c -
+unzip -q "$TMP/dejpeg.zip" -d "$TMP/dejpeg"
+DEJPEG="$(find "$TMP/dejpeg" -type d -name '*.mlmodelc' -not -path '*/__MACOSX/*' -print -quit)"
+test -n "$DEJPEG"
+rm -rf NeuralAssets/DeJPEG.mlmodelc
+mv "$DEJPEG" NeuralAssets/DeJPEG.mlmodelc
+cp THIRD_PARTY_LICENSES.txt NeuralAssets/LICENSE.txt

@@ -418,18 +418,19 @@ struct PhotoStudio: View {
         VStack(alignment:.leading,spacing:10) {
             Picker("Định dạng",selection:$format) { ForEach(["PNG16","PNG","JPEG","HEIC"],id:\.self) { Text($0=="PNG16" ? "PNG 16-bit":$0).tag($0) } }.pickerStyle(.segmented)
             Picker("Kích thước",selection:$size) { Text("Gốc").tag(100000); Text("4096 px").tag(4096); Text("2048 px").tag(2048); Text("1024 px").tag(1024) }
-            Toggle("Real-ESRGAN (tùy chọn tái tạo chi tiết)",isOn:$neural).disabled(!NeuralRestoration.available || format=="PNG16")
+            Toggle("Neural Restoration · Khử ô vuông AI",isOn:$neural).disabled(!Neural8KEngine.available)
+                .onChange(of:neural){_,on in if on && format=="PNG16"{format="PNG"}}
             if neural {
-                Picker("Hệ số",selection:$neuralScale){Text("1× phục hồi").tag(1);Text("2×").tag(2);Text("4×").tag(4)}.pickerStyle(.segmented)
-                Text("Xử lý ảnh gốc theo từng ô; 1× giữ kích thước, 2× và 4× tăng độ phân giải. Ngân sách đầu ra: \(NeuralRestoration.maximumPixels()/1_000_000) MP.").font(.caption)
+                Picker("Hệ số",selection:$neuralScale){Text("1× phục hồi").tag(1);Text("2×").tag(2);Text("4×").tag(4);Text("8K").tag(8)}.pickerStyle(.segmented)
+                Text("RealPLKSR khử nén trước hậu kỳ · Real-ESRGAN tái tạo chi tiết · ghép ô chồng lấn. 8K: cạnh dài 7680 px; có thể kết hợp nội suy cuối. Giới hạn \(NeuralRestoration.maximumPixels()/1_000_000) MP.").font(.caption)
             }
-            if !NeuralRestoration.available {Text("Mô hình AI chưa có trong bản build này.").font(.caption).foregroundStyle(.orange)}
+            if !Neural8KEngine.available {Text("Mô hình phục hồi AI chưa có trong bản build này.").font(.caption).foregroundStyle(.orange)}
             Button { Task { await export() } } label: { Label(exporting ? "Đang xuất…" : "Tạo bản sao chất lượng cao",systemImage:"square.and.arrow.up").frame(maxWidth:.infinity) }.buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.black).disabled(exporting || busy || rendering || previewFailed)
             if let output {
                 ShareLink(item:output) { Label("Chia sẻ / Lưu vào Tệp",systemImage:"square.and.arrow.up") }
                 Button { Task { await save(output) } } label: { Label("Lưu vào ứng dụng Ảnh",systemImage:"square.and.arrow.down") }
             }
-            Text("PNG 16-bit: giữ chuyển sắc, không nén mất dữ liệu, không tạo chi tiết AI. Gốc giữ kích thước nguồn (trừ cắt ảnh). Ảnh nguồn đã mất chi tiết không thể phục hồi chính xác. SDR sRGB.").font(.caption).foregroundStyle(.secondary)
+            Text(neural ? "PNG không nén mất dữ liệu được khuyên dùng cho phục hồi neural 8-bit. AI có thể tái tạo chi tiết khác nguồn.": "PNG 16-bit giữ chuyển sắc, không tạo chi tiết AI. Gốc giữ kích thước nguồn (trừ cắt ảnh).").font(.caption).foregroundStyle(.secondary)
         }
     }
     @MainActor private func inspectFullResolution() async {

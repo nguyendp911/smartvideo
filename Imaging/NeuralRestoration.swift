@@ -2,6 +2,7 @@ import Foundation
 import CoreML
 import CoreGraphics
 import UIKit
+import CoreImage
 
 enum NeuralRestoration {
     static var available:Bool { Bundle.main.url(forResource:"RealESRGAN",withExtension:"mlmodelc",subdirectory:"NeuralAssets") != nil }
@@ -11,7 +12,7 @@ enum NeuralRestoration {
         return try MLModel(contentsOf:url,configuration:config)
     }
 
-    private static func bytes(_ cg:CGImage) throws -> [UInt8] {
+    static func bytes(_ cg:CGImage) throws -> [UInt8] {
         var bytes=[UInt8](repeating:0,count:cg.width*cg.height*4)
         let ok=bytes.withUnsafeMutableBytes { p -> Bool in
             guard let c=CGContext(data:p.baseAddress,width:cg.width,height:cg.height,bitsPerComponent:8,bytesPerRow:cg.width*4,space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else{return false}
@@ -52,10 +53,13 @@ enum NeuralRestoration {
         let shape=constraint.shape.map(\.intValue)
         guard shape.count==4,shape[0]==1,shape[1]==3,shape[2]==shape[3],shape[2]>=32,shape[2]<=512,
               [.float16,.float32,.double].contains(constraint.dataType) else {throw PhotoEngineError.modelInput}
-        let tile=shape[2],pad=min(24,tile/4),step=tile-2*pad,down=4/scale
+        let tile=shape[2],pad=min(32,tile/4),core=tile-2*pad,down=4/scale
+        let ax=NeuralTileBlend.Axis(length:w,core:core,overlap:min(32,core/4))
+        let ay=NeuralTileBlend.Axis(length:h,core:core,overlap:min(32,core/4))
         let inputBytes=try bytes(cg),ow=w*scale,oh=h*scale
         var output=[UInt8](repeating:255,count:ow*oh*4)
-        for y in stride(from:0,to:h,by:step) { for x in stride(from:0,to:w,by:step) {
+        for (j,y) in ay.starts.enumerated() { for (i,x) in ax.starts.enumerated() {
+            try Task.checkCancellation()
             try autoreleasepool {
                 let input=try MLMultiArray(shape:constraint.shape,dataType:constraint.dataType), strides=input.strides.map(\.intValue)
                 for iy in 0..<tile {for ix in 0..<tile {
@@ -69,19 +73,25 @@ enum NeuralRestoration {
                       result.shape.map(\.intValue)==[1,3,tile*4,tile*4],
                       [.float16,.float32,.double].contains(result.dataType) else{throw PhotoEngineError.modelInput}
                 let st=result.strides.map(\.intValue)
-                for py in 0..<(min(step,h-y)*scale) {for px in 0..<(min(step,w-x)*scale) {
+                for py in 0..<(ay.count(j)*scale) {for px in 0..<(ax.count(i)*scale) {
+                    let wx=ax.weights(index:i,local:px,scale:scale),wy=ay.weights(index:j,local:py,scale:scale)
+                    let weight=wx.weight*wy.weight,prior=NeuralTileBlend.prior(x:wx,y:wy)
                     let idx=((y*scale+py)*ow+x*scale+px)*4
                     for c in 0..<3 {
                         var sum:Float=0
                         for dy in 0..<down {for dx in 0..<down {let v=get(result,offset(st,c,py*down+dy+pad*4,px*down+dx+pad*4));sum += v.isFinite ? v:0}}
                         let value=sum/Float(down*down)
-                        output[idx+c]=UInt8((min(1,max(0,value.isFinite ? value:0))*255).rounded())
+                        output[idx+c]=NeuralTileBlend.merge(output[idx+c],value*255,weight:weight,prior:prior)
                     }
                 }}
             }
         }}
-        guard let provider=CGDataProvider(data:Data(output) as CFData),
-              let out=CGImage(width:ow,height:oh,bitsPerComponent:8,bitsPerPixel:32,bytesPerRow:ow*4,space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.noneSkipLast.rawValue).union(.byteOrder32Big),provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent) else{throw PhotoEngineError.render}
-        return out
+        return try makeImage(output,width:ow,height:oh)
+    }
+    static func makeImage(_ pixels:[UInt8],width:Int,height:Int)throws->CGImage{
+        guard pixels.count==width*height*4,
+              let provider=CGDataProvider(data:Data(pixels) as CFData),
+              let image=CGImage(width:width,height:height,bitsPerComponent:8,bitsPerPixel:32,bytesPerRow:width*4,space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.noneSkipLast.rawValue).union(.byteOrder32Big),provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent) else{throw PhotoEngineError.render}
+        return image
     }
 }

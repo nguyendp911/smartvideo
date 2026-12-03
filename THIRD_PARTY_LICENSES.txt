@@ -283,3 +283,5 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 MediaPipe Selfie Multiclass, Google AI Edge, Core ML FP16 conversion massimoYao/supershot-beauty-coreml, Apache-2.0. https://huggingface.co/massimoYao/supershot-beauty-coreml
+
+RealPLKSR 1xDeJPG model weights by Philip Hofmann (Phips), https://huggingface.co/Phips/1xDeJPG_realplksr_otf. Core ML conversion by 333i, https://huggingface.co/333i/1xDeJPG_realplksr_otf-coreml-ios. Creative Commons Attribution 4.0 International https://creativecommons.org/licenses/by/4.0/. Weights unchanged; app uses overlapping tile inference and partial source blending.

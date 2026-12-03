@@ -94,7 +94,7 @@ enum PhotoEngineError: LocalizedError {
         case .noHorizon: return "Không tìm được đường chân trời đủ tin cậy."
         case .modelUnavailable: return "Mô hình Core ML chưa khả dụng trên thiết bị."
         case .modelInput: return "Định dạng tensor của mô hình không tương thích."
-        case .modelTooLarge: return "Đầu ra vượt ngân sách pixel an toàn của thiết bị. Hãy chọn 1×, 2× hoặc kích thước nhỏ hơn."
+        case .modelTooLarge: return "Đầu ra vượt ngân sách pixel an toàn của thiết bị. Hãy chọn 1×, 2×, 4× hoặc kích thước nhỏ hơn."
         }
     }
 }
@@ -385,7 +385,15 @@ enum IntelligentPhotoEngine {
     }
 
     static func export(_ data: Data, settings: PhotoSettings, faces: [FaceAdjustment], strength: Double, format: String, limit: Int, quality: Double, neural: Bool = false, neuralScale:Int = 4) throws -> URL {
-        let im = resize(try image(data),limit:limit)
+        let original=try image(data)
+        let target8K=neural && neuralScale==8
+        var im=resize(original,limit:limit)
+        if neural {
+            // JPEG artifact removal precedes color/portrait edits; don't amplify
+            // compression blocks by enhancing the already heavily graded image.
+            let restored=try Neural8KEngine.deJPEG(cgImage(im))
+            im=CIImage(cgImage:restored)
+        }
         let final=try processed(im,settings:settings,faces:faces,strength:strength)
         let highPrecision=format=="PNG16" && !neural
         let cg:CGImage
