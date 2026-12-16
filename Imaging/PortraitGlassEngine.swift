@@ -163,7 +163,7 @@ enum PortraitGlassEngine {
         let bounds=source.extent
         var out=source
         for region in regions where region.amount>0.001{
-            guard let raw=CIImage(data:region.mask) else{continue}
+            guard let raw=RenderCache.shared.mask(region.mask) else{continue}
             let rect=CGRect(x:bounds.minX+region.x*bounds.width,y:bounds.minY+region.y*bounds.height,width:region.width*bounds.width,height:region.height*bounds.height)
             let roi=rect.intersection(bounds)
             guard roi.width>0,roi.height>0 else{continue}

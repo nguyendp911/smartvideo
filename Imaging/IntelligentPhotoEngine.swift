@@ -126,6 +126,13 @@ enum IntelligentPhotoEngine {
         return cg
     }
 
+    /// 16-bit sRGB bitmap; used for the long-lived preview base so later grading
+    /// does not band on an 8-bit intermediate.
+    static func cgImage16(_ im: CIImage) throws -> CGImage {
+        guard let cg = context.createCGImage(im, from: im.extent.integral, format: .RGBA16, colorSpace: color) else { throw PhotoEngineError.render }
+        return cg
+    }
+
     static func metrics(_ cg: CGImage) throws -> PhotoMetrics {
         let n = 96, count = 96 * 96
         var bytes = [UInt8](repeating: 0, count: count * 4)

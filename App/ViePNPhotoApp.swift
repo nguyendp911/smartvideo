@@ -12,7 +12,7 @@ struct PhotoStudio: View {
     @State private var selection: PhotosPickerItem?
     @State private var source: Data?
     @State private var original: UIImage?
-    @State private var preview: UIImage?
+    @StateObject private var renderer = PreviewRenderer()
     @State private var plan: PhotoPlan?
     @State private var settings = PhotoSettings()
     @State private var strength = 1.0
@@ -22,7 +22,6 @@ struct PhotoStudio: View {
     @State private var compare = false
     @State private var busy = false
     @State private var exporting = false
-    @State private var rendering = false
     @State private var error = ""
     @State private var output: URL?
     @State private var format = "PNG16"
@@ -44,7 +43,6 @@ struct PhotoStudio: View {
     @State private var neural=false
     @State private var neuralScale=2
     @State private var styleCount=PersonalStyle.load().count
-    @State private var previewFailed=false
     @State private var fullResolutionReview=false
     @State private var reviewImage:UIImage?
     @State private var reviewBusy=false
@@ -54,6 +52,10 @@ struct PhotoStudio: View {
     private func remember() { undo.append(EditSnapshot(settings:settings,plan:plan,strength:strength,localFaces:localFaces)) }
     private let accent = Color(red:0.89,green:0.75,blue:0.49)
     private var faces: [FaceAdjustment] { localFaces ? (plan?.faces ?? []) : [] }
+    /// Only true when building the edit takes noticeably long (model inference).
+    private var rendering: Bool { renderer.slow }
+    private var previewFailed: Bool { renderer.failure != nil }
+    private var message: String { renderer.failure ?? error }
     private struct RenderKey: Equatable { let settings: PhotoSettings; let strength: Double; let faces: Bool; let revision: UUID }
     private var key: RenderKey { RenderKey(settings:settings,strength:strength,faces:localFaces,revision:revision) }
 
@@ -63,11 +65,13 @@ struct PhotoStudio: View {
                 header
                 ZStack {
                     Color.black
-                    if let image = compare ? original : preview ?? original {
+                    if let base = renderer.base {
+                        let shown = compare ? base.image : (renderer.output ?? base.image)
                         GeometryReader { geo in
-                            let scale=min(geo.size.width/image.size.width,geo.size.height/image.size.height)
-                            let fitted=CGSize(width:image.size.width*scale,height:image.size.height*scale)
-                            Image(uiImage:image).resizable().frame(width:fitted.width,height:fitted.height)
+                            let size=shown.extent.size
+                            let scale=min(geo.size.width/max(1,size.width),geo.size.height/max(1,size.height))
+                            let fitted=CGSize(width:size.width*scale,height:size.height*scale)
+                            LivePreviewView(image:shown).frame(width:fitted.width,height:fitted.height)
                                 .overlay {
                                     if (healingMode || removalMode || glassMode || shapeMode) && !compare {
                                         Color.clear.contentShape(Rectangle()).gesture(SpatialTapGesture().onEnded { value in
@@ -173,10 +177,10 @@ struct PhotoStudio: View {
                             if tab == "Vùng AI" { regionPanel }
                             if tab == "Bố cục" { compositionPanel }
                             if tab == "Xuất" { exportPanel }
-                            if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.orange) }
+                            if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.orange) }
                         }.padding(16)
                     }.frame(height:260).disabled(busy || exporting)
-                } else if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.orange).padding() }
+                } else if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.orange).padding() }
             }.background(Color(red:0.07,green:0.08,blue:0.09))
             .toolbar(.hidden,for:.navigationBar)
         }
@@ -185,12 +189,13 @@ struct PhotoStudio: View {
         .task(id:referenceItem){await matchReference()}
         .task(id:selection) {
             guard let selection else { return }
-            let token=UUID(); revision=token; busy=true; source=nil; original=nil; preview=nil; requestedLook=nil; lookThumbnails=[:]; plan=nil; output=nil; error=""; settings=PhotoSettings(); undo=[]; strength=1; localFaces=true; compare=false; tab="AI"; referenceItem=nil; healingMode=false; removalMode=false; glassMode=false; shapeMode=false; shapeScanning=false; shapePart = .chest; healSource=nil; neural=false; previewFailed=false
+            let token=UUID(); revision=token; busy=true; source=nil; original=nil; renderer.reset(nil); RenderCache.shared.removeAll(); requestedLook=nil; lookThumbnails=[:]; plan=nil; output=nil; error=""; settings=PhotoSettings(); undo=[]; strength=1; localFaces=true; compare=false; tab="AI"; referenceItem=nil; healingMode=false; removalMode=false; glassMode=false; shapeMode=false; shapeScanning=false; shapePart = .chest; healSource=nil; neural=false
             do {
                 guard let data=try await selection.loadTransferable(type:Data.self) else { throw PhotoEngineError.invalid }
-                let result=try await Task.detached(priority:.userInitiated) { try IntelligentPhotoEngine.preview(data,settings:PhotoSettings(),faces:[],strength:1) }.value
+                // Decode and downscale once; every later edit renders from this base.
+                let base=try await Task.detached(priority:.userInitiated) { try PreviewBase.make(data) }.value
                 guard !Task.isCancelled,revision==token else { return }
-                source=data; original=result; preview=result; busy=false; revision=UUID()
+                source=data; original=base.thumbnail; renderer.reset(base); busy=false; revision=UUID()
                 await auto()
             } catch { if revision==token && !Task.isCancelled { self.error=error.localizedDescription; busy=false } }
         }
@@ -203,17 +208,12 @@ struct PhotoStudio: View {
         .onChange(of:size) { _,_ in output=nil }
         .onChange(of:neural) { _,_ in output=nil }
         .onChange(of:neuralScale) { _,_ in output=nil }
-        .task(id:key) {
+        // Every slider tick requests a new frame; the renderer keeps only the
+        // latest request, so the canvas follows the finger without a debounce.
+        .onChange(of:key) { _,_ in
             output=nil
-            guard let source else { rendering=false; return }
-            let snapshot=key, f=faces
-            rendering=true; previewFailed=false
-            do {
-                try await Task.sleep(for:.milliseconds(120))
-                let result=try await Task.detached(priority:.userInitiated) { try IntelligentPhotoEngine.preview(source,settings:snapshot.settings,faces:f,strength:snapshot.strength) }.value
-                guard !Task.isCancelled,key==snapshot else { return }
-                preview=result; rendering=false
-            } catch { if !Task.isCancelled,key==snapshot { self.error=error.localizedDescription; rendering=false; previewFailed=true } }
+            guard source != nil else { return }
+            renderer.request(settings:settings,faces:faces,strength:strength)
         }
     }
 
@@ -454,14 +454,12 @@ struct PhotoStudio: View {
         let token=revision,look=requestedLook,bodyShape=settings.bodyShape; busy=true; error=""
         do {
             let result=try await Task.detached(priority:.userInitiated) {
-                var plan=try IntelligentPhotoEngine.analyze(source,preset:look)
+                let plan=try IntelligentPhotoEngine.analyze(source,preset:look)
                 var updated=plan.settings;updated.bodyShape=bodyShape
-                plan=PhotoPlan(settings:updated,faces:plan.faces,scene:plan.scene,before:plan.before,after:plan.after,summary:plan.summary,accepted:plan.accepted,pixelChange:plan.pixelChange,aestheticBefore:plan.aestheticBefore,aestheticAfter:plan.aestheticAfter)
-                let rendered=try IntelligentPhotoEngine.preview(source,settings:plan.settings,faces:plan.faces,strength:1)
-                return (plan,rendered)
+                return PhotoPlan(settings:updated,faces:plan.faces,scene:plan.scene,before:plan.before,after:plan.after,summary:plan.summary,accepted:plan.accepted,pixelChange:plan.pixelChange,aestheticBefore:plan.aestheticBefore,aestheticAfter:plan.aestheticAfter)
             }.value
             guard !Task.isCancelled,token==revision else { return }
-            remember(); plan=result.0; settings=result.0.settings; preview=result.1; localFaces=true; compare=false; strength=1; revision=UUID(); busy=false
+            remember(); plan=result; settings=result.settings; localFaces=true; compare=false; strength=1; revision=UUID(); busy=false
         } catch { if token==revision { self.error=error.localizedDescription; busy=false } }
     }
     @MainActor private func export() async {

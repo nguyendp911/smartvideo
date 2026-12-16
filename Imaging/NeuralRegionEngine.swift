@@ -43,6 +43,9 @@ enum NeuralRegionEngine {
     }
     private static let skyModel:MLModel?=try? model("SkySegSmall")
     static func skyMask(_ im:CIImage)throws->CIImage {
+        try RenderCache.shared.value(im,"sky"){try computeSkyMask(im)}
+    }
+    private static func computeSkyMask(_ im:CIImage)throws->CIImage {
         guard let m=skyModel else{throw PhotoEngineError.modelUnavailable}
         let out=try m.prediction(from:MLDictionaryFeatureProvider(dictionary:["image":MLFeatureValue(pixelBuffer:try pixel(im,n:384))]))
         guard let val=out.featureValue(for:"sky") else{throw PhotoEngineError.modelInput}
@@ -71,6 +74,9 @@ enum NeuralRegionEngine {
         return changed.applyingFilter("CIBlendWithMask",parameters:[kCIInputBackgroundImageKey:graded,kCIInputMaskImageKey:mask]).cropped(to:r)
     }
     static func eyeLipMask(_ source:CIImage,lips:Bool)throws->CIImage {
+        try RenderCache.shared.value(source,lips ? "lips":"eyes"){try computeEyeLipMask(source,lips:lips)}
+    }
+    private static func computeEyeLipMask(_ source:CIImage,lips:Bool)throws->CIImage {
         let sample=IntelligentPhotoEngine.resize(source,limit:640)
         let cg=try IntelligentPhotoEngine.cgImage(sample)
         let req=VNDetectFaceLandmarksRequest()
@@ -108,6 +114,11 @@ enum NeuralRegionEngine {
     }
     static func erase(_ original:CIImage,spots:[RemovalSpot])throws->CIImage {
         guard !spots.isEmpty else{return original}
+        // Same source and spots give the same fill; reuse it so later renders
+        // keep a stable image identity for the downstream mask caches.
+        return try RenderCache.shared.value(original,"lama:\(Array(spots.prefix(12)))"){try computeErase(original,spots:spots)}
+    }
+    private static func computeErase(_ original:CIImage,spots:[RemovalSpot])throws->CIImage {
         lock.lock();defer{lock.unlock()}
         let m=try model("LaMa"), bounds=original.extent
         var result=original

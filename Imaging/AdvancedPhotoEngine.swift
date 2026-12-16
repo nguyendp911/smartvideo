@@ -9,6 +9,9 @@ struct HealingPoint: Codable, Equatable {
 
 enum AdvancedPhotoEngine {
     static func subjectMask(_ source: CIImage) throws -> CIImage {
+        try RenderCache.shared.value(source, "subject") { try computeSubjectMask(source) }
+    }
+    private static func computeSubjectMask(_ source: CIImage) throws -> CIImage {
         let sample = IntelligentPhotoEngine.resize(source, limit: 720)
         let request = VNGenerateForegroundInstanceMaskRequest()
         let handler = VNImageRequestHandler(cgImage: try IntelligentPhotoEngine.cgImage(sample), options: [:])
@@ -35,15 +38,16 @@ enum AdvancedPhotoEngine {
     }
 
     static func portrait(_ source:CIImage,graded:CIImage,amount:Double)throws->CIImage {
-        let req=VNDetectFaceRectanglesRequest()
-        try VNImageRequestHandler(cgImage:try IntelligentPhotoEngine.cgImage(IntelligentPhotoEngine.resize(source,limit:640)),options:[:]).perform([req])
-        let faces=(req.results ?? []).filter{$0.confidence>0.6}.prefix(5)
+        let faces:[CGRect]=try RenderCache.shared.value(source,"faces>0.6"){
+            let req=VNDetectFaceRectanglesRequest()
+            try VNImageRequestHandler(cgImage:try IntelligentPhotoEngine.cgImage(IntelligentPhotoEngine.resize(source,limit:640)),options:[:]).perform([req])
+            return (req.results ?? []).filter{$0.confidence>0.6}.prefix(5).map{$0.boundingBox}
+        }
         guard !faces.isEmpty else{throw PhotoEngineError.noSubject}
         let r=source.extent
         let smooth=TexturePreserveEngine.retouch(graded,amount:amount,scale:min(r.width,r.height)*0.4)
         var out=graded
-        for face in faces {
-            let b=face.boundingBox
+        for b in faces {
             guard let gradient=CIFilter(name:"CIRadialGradient",parameters:["inputCenter":CIVector(x:0,y:0),"inputRadius0":0.18,"inputRadius1":1.0,"inputColor0":CIColor.white,"inputColor1":CIColor.black])?.outputImage else{continue}
             let mask=gradient.transformed(by:CGAffineTransform(a:b.width*r.width*0.50,b:0,c:0,d:b.height*r.height*0.52,tx:b.midX*r.width,ty:b.midY*r.height)).cropped(to:r)
             out=smooth.applyingFilter("CIBlendWithMask",parameters:[kCIInputBackgroundImageKey:out,kCIInputMaskImageKey:mask]).cropped(to:r)

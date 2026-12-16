@@ -108,7 +108,7 @@ enum AdaptiveAutoEngine {
     static func applyRegions(_ image:CIImage,_ edits:[AutoRegionEdit])->CIImage {
         var result=image
         for edit in edits {
-            guard abs(edit.lift)+abs(edit.shoulder)+abs(edit.color)>0.0001,let raw=CIImage(data:edit.mask) else{continue}
+            guard abs(edit.lift)+abs(edit.shoulder)+abs(edit.color)>0.0001,let raw=RenderCache.shared.mask(edit.mask) else{continue}
             let r=image.extent
             let mask=NeuralRegionEngine.fit(raw,to:r).clampedToExtent().applyingFilter("CIGaussianBlur",parameters:[kCIInputRadiusKey:max(0.7,min(r.width,r.height)*0.0015)]).cropped(to:r)
             let changed=tone(result,AdaptiveTone(lift:edit.lift,shoulder:edit.shoulder,contrast:0,color:edit.color))
