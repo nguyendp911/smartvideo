@@ -108,27 +108,42 @@ final class MetalPreviewDrawer {
         context = CIContext(mtlCommandQueue: queue, options: [.workingFormat: CIFormat.RGBAh, .cacheIntermediates: true])
     }
 
-    /// Aspect-fit `image` into a `width`×`height` canvas on black, using
-    /// Lanczos for downscaling so fine detail does not alias.
-    static func fitted(_ image: CIImage, width: Int, height: Int) -> CIImage {
+    /// Draws `image` into `rect` (canvas pixels, origin top-left, as UIKit and
+    /// Metal textures use) on black. Lanczos is used for downscaling so fine
+    /// detail does not alias; only the visible part is rendered.
+    static func placed(_ image: CIImage, in rect: CGRect, width: Int, height: Int) -> CIImage {
         let canvas = CGRect(x: 0, y: 0, width: width, height: height)
         let background = CIImage(color: .black).cropped(to: canvas)
         let e = image.extent
-        guard e.width > 0, e.height > 0, width > 0, height > 0 else { return background }
-        let scale = min(CGFloat(width) / e.width, CGFloat(height) / e.height)
+        guard e.width > 0, e.height > 0, rect.width > 0, rect.height > 0, width > 0, height > 0 else { return background }
+        let scale = rect.width / e.width
         var out = image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
         if scale < 1 {
             out = out.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: scale, kCIInputAspectRatioKey: 1])
         } else if scale > 1 {
             out = out.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
-        let w = e.width * scale, h = e.height * scale
-        out = out.transformed(by: CGAffineTransform(translationX: ((CGFloat(width) - w) / 2).rounded(), y: ((CGFloat(height) - h) / 2).rounded()))
+        // Core Image is y-up: flip the top-left based rect.
+        let x = rect.minX.rounded(), y = (CGFloat(height) - rect.maxY).rounded()
+        out = out.transformed(by: CGAffineTransform(translationX: x, y: y))
         return out.cropped(to: canvas).composited(over: background)
     }
 
+    /// Aspect-fit `image` into a `width`×`height` canvas on black.
+    static func fitted(_ image: CIImage, width: Int, height: Int) -> CIImage {
+        let rect = CanvasTransform().imageRect(image.extent.size, in: CGSize(width: width, height: height))
+        return placed(image, in: rect, width: width, height: height)
+    }
+
     func encode(_ image: CIImage, to texture: MTLTexture, commandBuffer: MTLCommandBuffer) throws {
-        let composed = Self.fitted(image, width: texture.width, height: texture.height)
+        try render(Self.fitted(image, width: texture.width, height: texture.height), to: texture, commandBuffer: commandBuffer)
+    }
+
+    func encode(_ image: CIImage, in rect: CGRect, to texture: MTLTexture, commandBuffer: MTLCommandBuffer) throws {
+        try render(Self.placed(image, in: rect, width: texture.width, height: texture.height), to: texture, commandBuffer: commandBuffer)
+    }
+
+    private func render(_ composed: CIImage, to texture: MTLTexture, commandBuffer: MTLCommandBuffer) throws {
         let destination = CIRenderDestination(width: texture.width, height: texture.height, pixelFormat: texture.pixelFormat, commandBuffer: commandBuffer, mtlTextureProvider: { texture })
         destination.colorSpace = colorSpace
         _ = try context.startTask(toRender: composed, from: CGRect(x: 0, y: 0, width: texture.width, height: texture.height), to: destination, at: .zero)
@@ -141,6 +156,8 @@ final class PreviewCanvas: UIView, MTKViewDelegate {
     private let metal: MTKView?
     private let fallback = UIImageView()
     private var image: CIImage?
+    /// Where the image goes, in this view's points (top-left origin).
+    private var rect: CGRect = .zero
     private var inFlight = false
     private var dirty = false
 
@@ -167,22 +184,25 @@ final class PreviewCanvas: UIView, MTKViewDelegate {
             metal.frame = bounds
             addSubview(metal)
         } else {
-            fallback.contentMode = .scaleAspectFit
-            fallback.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            fallback.frame = bounds
+            fallback.contentMode = .scaleToFill
             addSubview(fallback)
         }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func show(_ newImage: CIImage?) {
-        guard newImage !== image else { return }
+    func show(_ newImage: CIImage?, rect newRect: CGRect) {
+        let imageChanged = newImage !== image
+        guard imageChanged || newRect != rect else { return }
         image = newImage
+        rect = newRect
         if let metal {
             metal.setNeedsDisplay()
         } else {
-            fallback.image = newImage.flatMap { try? IntelligentPhotoEngine.cgImage($0) }.map { UIImage(cgImage: $0) }
+            fallback.frame = newRect
+            if imageChanged {
+                fallback.image = newImage.flatMap { try? IntelligentPhotoEngine.cgImage($0) }.map { UIImage(cgImage: $0) }
+            }
         }
     }
 
@@ -191,8 +211,11 @@ final class PreviewCanvas: UIView, MTKViewDelegate {
     func draw(in view: MTKView) {
         guard let drawer = MetalPreviewDrawer.shared, let image else { return }
         if inFlight { dirty = true; return }
-        guard let drawable = view.currentDrawable, let buffer = drawer.queue.makeCommandBuffer() else { return }
-        do { try drawer.encode(image, to: drawable.texture, commandBuffer: buffer) } catch { return }
+        guard view.bounds.width > 0, view.bounds.height > 0,
+              let drawable = view.currentDrawable, let buffer = drawer.queue.makeCommandBuffer() else { return }
+        let sx = view.drawableSize.width / view.bounds.width, sy = view.drawableSize.height / view.bounds.height
+        let pixels = CGRect(x: rect.minX * sx, y: rect.minY * sy, width: rect.width * sx, height: rect.height * sy)
+        do { try drawer.encode(image, in: pixels, to: drawable.texture, commandBuffer: buffer) } catch { return }
         inFlight = true
         buffer.present(drawable)
         buffer.addCompletedHandler { [weak self] _ in
@@ -208,6 +231,8 @@ final class PreviewCanvas: UIView, MTKViewDelegate {
 
 struct LivePreviewView: UIViewRepresentable {
     let image: CIImage?
+    /// Image placement in the view's coordinate space (see `CanvasTransform`).
+    let rect: CGRect
     func makeUIView(context: Context) -> PreviewCanvas { PreviewCanvas(frame: .zero) }
-    func updateUIView(_ view: PreviewCanvas, context: Context) { view.show(image) }
+    func updateUIView(_ view: PreviewCanvas, context: Context) { view.show(image, rect: rect) }
 }
