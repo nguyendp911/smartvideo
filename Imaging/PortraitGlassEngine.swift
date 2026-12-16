@@ -212,7 +212,7 @@ enum PortraitGlassEngine {
             guard after.clippedLight<=plan.after.clippedLight+0.012,after.clippedDark<=plan.after.clippedDark+0.012,
                   after.detail>=plan.after.detail*0.92,delta>=0.009 else{continue}
             let names=PortraitPart.allCases.filter{part in regions.contains{$0.part==part}}.map(\.title)
-            var refined=PhotoPlan(settings:settings,faces:plan.faces,scene:plan.scene,before:plan.before,after:after,summary:plan.summary+["BiSeNet: "+names.joined(separator:", ")],accepted:true,pixelChange:delta)
+            var refined=PhotoPlan(settings:settings,faces:plan.faces,scene:plan.scene,before:plan.before,after:after,summary:plan.summary+["Chỉnh riêng: "+names.joined(separator:", ").lowercased()],accepted:true,pixelChange:delta)
             refined.aestheticBefore=plan.aestheticBefore;refined.aestheticAfter=ProfessionalAutoFinish.aesthetics(result)
             return refined
         }

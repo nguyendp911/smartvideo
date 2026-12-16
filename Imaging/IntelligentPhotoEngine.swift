@@ -38,6 +38,10 @@ struct PhotoSettings: Equatable, Codable {
     var skySat=1.0
     var eyeLight=0.0
     var lipColor=0.0
+    var hsl:HSLAdjust?=nil
+    var curve:ToneCurve?=nil
+    /// Free crop, normalized (y up) to the rotated image; overrides `cropRatio`.
+    var cropRect:CGRect?=nil
 
     func scaled(_ strength: Double) -> Self {
         let t = min(1, max(0, strength))
@@ -47,6 +51,7 @@ struct PhotoSettings: Equatable, Codable {
         s.warmth *= t; s.tint *= t; s.shadows *= t; s.highlights *= t
         s.vibrance *= t; s.noise *= t; s.sharpness *= t
         s.subjectEV *= t; s.backgroundBlur *= t; s.backgroundSat = 1+(backgroundSat-1)*t; s.dehaze *= t; s.portraitSoftness *= t; s.skyEV *= t; s.skySat=1+(skySat-1)*t; s.eyeLight *= t; s.lipColor *= t
+        s.hsl=hsl.map{$0.scaled(t)}; s.curve=curve.map{$0.scaled(t)}
         return s
     }
 }
@@ -90,11 +95,11 @@ enum PhotoEngineError: LocalizedError {
         case .tooLarge: return "Ảnh vượt giới hạn 70 megapixel."
         case .render: return "Không thể xử lý ảnh."
         case .write: return "Không thể xuất ảnh."
-        case .noSubject: return "Không nhận diện được chủ thể đủ rõ."
+        case .noSubject: return "Không tìm thấy người hoặc chủ thể đủ rõ trong ảnh."
         case .noHorizon: return "Không tìm được đường chân trời đủ tin cậy."
-        case .modelUnavailable: return "Mô hình Core ML chưa khả dụng trên thiết bị."
-        case .modelInput: return "Định dạng tensor của mô hình không tương thích."
-        case .modelTooLarge: return "Đầu ra vượt ngân sách pixel an toàn của thiết bị. Hãy chọn 1×, 2×, 4× hoặc kích thước nhỏ hơn."
+        case .modelUnavailable: return "Tính năng AI này chưa sẵn sàng trên máy."
+        case .modelInput: return "Tính năng AI không xử lý được ảnh này."
+        case .modelTooLarge: return "Ảnh quá lớn so với bộ nhớ của máy. Hãy chọn kích thước nhỏ hơn."
         }
     }
 }
@@ -209,6 +214,7 @@ enum IntelligentPhotoEngine {
             out = out.applyingFilter("CITemperatureAndTint", parameters: ["inputNeutral":CIVector(x:6500,y:0),"inputTargetNeutral":CIVector(x:6500+s.warmth*2000,y:s.tint*100)])
         }
         if s.vibrance != 0 { out = out.applyingFilter("CIVibrance", parameters: ["inputAmount":s.vibrance]) }
+        out = ColorTools.hsl(ColorTools.curve(out, s.curve), s.hsl)
         if s.noise > 0 { out = out.applyingFilter("CINoiseReduction", parameters: ["inputNoiseLevel":s.noise*0.075,"inputSharpness":0.12]) }
         if s.sharpness > 0 { out = out.applyingFilter("CISharpenLuminance", parameters: [kCIInputSharpnessKey:s.sharpness*0.65]) }
         let base = out
@@ -337,9 +343,9 @@ enum IntelligentPhotoEngine {
                 let score=improvement+min(0.05,delta)*0.12
                 guard score>bestScore else{return}
                 var summary:[String]=[]
-                if s.adaptiveTone != nil {summary.append("Đường cong độ sáng thích nghi · bảo vệ màu")}
+                if s.adaptiveTone != nil {summary.append("Cân bằng sáng tối")}
                 if abs(s.exposure)>0.02{summary.append("Phơi sáng")}
-                if abs(s.midtone ?? 0)>0.02{summary.append("Khôi phục trung độ")}
+                if abs(s.midtone ?? 0)>0.02{summary.append("Nâng tông trung")}
                 if s.shadows>0.02{summary.append("Nâng vùng tối")}
                 if s.highlights < -0.02{summary.append("Giảm vùng sáng gắt")}
                 if abs(s.contrast-1)>0.01{summary.append("Tương phản")}
@@ -383,7 +389,7 @@ enum IntelligentPhotoEngine {
         out=try NeuralRegionEngine.sky(removed,graded:out,ev:s.skyEV,sat:s.skySat)
         out=try NeuralRegionEngine.detail(removed,graded:out,eyes:s.eyeLight,lips:s.lipColor)
         out=try BodyReshapeEngine.apply(out,anchors:s.bodyShape ?? [])
-        return AdvancedPhotoEngine.compose(out.cropped(to:im.extent),angle:settings.straighten,ratio:settings.cropRatio)
+        return AdvancedPhotoEngine.compose(out.cropped(to:im.extent),angle:settings.straighten,ratio:settings.cropRatio,rect:settings.cropRect)
     }
 
     static func preview(_ data: Data, settings: PhotoSettings, faces: [FaceAdjustment], strength: Double, limit: Int = 1600) throws -> UIImage {

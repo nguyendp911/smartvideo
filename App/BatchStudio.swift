@@ -21,13 +21,13 @@ struct BatchStudio: View {
                     Picker("Định dạng",selection:$format){Text("JPEG").tag("JPEG");Text("HEIC").tag("HEIC");Text("PNG").tag("PNG")}
                 }.disabled(busy)
                 Section("Tự chỉnh từng ảnh") {
-                    Button("Bắt đầu AI Auto Pro"){start()}.disabled(items.isEmpty || busy)
+                    Button("Bắt đầu tự chỉnh"){start()}.disabled(items.isEmpty || busy)
                     if busy { ProgressView(value:Double(completed),total:Double(max(1,items.count)));Button("Dừng",role:.destructive){task?.cancel()} }
-                    Text("Đã xử lý \(completed)/\(items.count) · lỗi \(failures)")
+                    Text(failures>0 ? "Đã xử lý \(completed)/\(items.count) · \(failures) ảnh lỗi":"Đã xử lý \(completed)/\(items.count)")
                     if !files.isEmpty { ShareLink(items:files){Label("Chia sẻ \(files.count) ảnh",systemImage:"square.and.arrow.up")} }
                 }
-                Text("Mỗi ảnh được phân tích độc lập và xuất ở độ phân giải gốc. Không tải ảnh lên máy chủ.").font(.caption)
-            }.navigationTitle("Batch AI").toolbar{Button("Xong"){dismiss()}.disabled(busy)}
+                Text("Mỗi ảnh được chỉnh riêng và xuất ở kích thước gốc. Ảnh không rời khỏi máy.").font(.caption)
+            }.navigationTitle("Chỉnh hàng loạt").toolbar{Button("Xong"){dismiss()}.disabled(busy)}
         }.onDisappear{task?.cancel()}
     }
     @MainActor private func start(){

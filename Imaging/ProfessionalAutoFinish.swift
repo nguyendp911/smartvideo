@@ -134,7 +134,7 @@ enum ProfessionalAutoFinish {
         for look in looks {
             for amount in (requested != nil ? (portrait ? [0.55,0.35]:[1.0,0.72]):portrait ? [0.12,0.06]:[0.82,0.55]) {
                 var s=plan.settings;s.premiumGrade=PremiumGrade(look:look,amount:amount);s.autoFinish=profile
-                consider(s,plan.summary+["Hoàn thiện tương phản cục bộ","Premium · "+look.title])
+                consider(s,plan.summary+["Tăng chiều sâu","Bộ màu "+look.title])
             }
         }
         var safe=baseline.settings;safe.autoFinish=profile.scaled(0.65)

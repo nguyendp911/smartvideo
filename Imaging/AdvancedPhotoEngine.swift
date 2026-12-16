@@ -77,7 +77,7 @@ enum AdvancedPhotoEngine {
         return IntelligentPhotoEngine.clamp(Double(obs.angle)*180/Double.pi,-15,15)
     }
 
-    static func compose(_ source:CIImage, angle:Double, ratio:Double) -> CIImage {
+    static func compose(_ source:CIImage, angle:Double, ratio:Double, rect:CGRect?=nil) -> CIImage {
         let r=source.extent
         let a=CGFloat(angle*Double.pi/180)
         var out=source
@@ -90,7 +90,11 @@ enum AdvancedPhotoEngine {
             out=source.transformed(by:transform).cropped(to:CGRect(x:r.midX-w/2,y:r.midY-h/2,width:w,height:h))
         }
         let b=out.extent
-        if ratio>0 {
+        let unit=CGRect(x:0,y:0,width:1,height:1)
+        if let rect,case let n=rect.intersection(unit),!n.isNull,n.width>0.001,n.height>0.001 {
+            let c=CGRect(x:b.minX+n.minX*b.width,y:b.minY+n.minY*b.height,width:n.width*b.width,height:n.height*b.height)
+            out=out.cropped(to:CGRect(x:c.minX.rounded(),y:c.minY.rounded(),width:max(1,floor(c.width)),height:max(1,floor(c.height))))
+        } else if ratio>0 {
             let w=min(b.width,b.height*ratio),h=min(b.height,b.width/ratio)
             out=out.cropped(to:CGRect(x:b.midX-floor(w)/2,y:b.midY-floor(h)/2,width:max(1,floor(w)),height:max(1,floor(h))))
         }
@@ -125,7 +129,7 @@ enum PersonalStyle {
         return (try? JSONDecoder().decode([StyleExample].self,from:d)) ?? []
     }
     static func save(_ example:StyleExample) {
-        var all=load(); var s=example.settings; s.healing=[]; s.autoRegions=nil; s.adaptiveTone=nil; s.premiumGrade=nil; s.autoFinish=nil; s.portraitRegions=nil; s.bodyShape=nil; s.glassSpots=nil; s.removal=[]; s.skyEV=0; s.skySat=1; s.eyeLight=0; s.lipColor=0; s.cropRatio=0; s.straighten=0; s.subjectEV=0; s.backgroundBlur=0; s.backgroundSat=1; s.portraitSoftness=0; all.append(StyleExample(scene:example.scene,brightness:example.brightness,settings:s))
+        var all=load(); var s=example.settings; s.healing=[]; s.autoRegions=nil; s.adaptiveTone=nil; s.premiumGrade=nil; s.autoFinish=nil; s.portraitRegions=nil; s.bodyShape=nil; s.glassSpots=nil; s.removal=[]; s.skyEV=0; s.skySat=1; s.eyeLight=0; s.lipColor=0; s.cropRatio=0; s.cropRect=nil; s.straighten=0; s.subjectEV=0; s.backgroundBlur=0; s.backgroundSat=1; s.portraitSoftness=0; all.append(StyleExample(scene:example.scene,brightness:example.brightness,settings:s))
         if let d=try? JSONEncoder().encode(Array(all.suffix(100))) { UserDefaults.standard.set(d,forKey:key) }
     }
     static func clear() { UserDefaults.standard.removeObject(forKey:key) }

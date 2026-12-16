@@ -31,7 +31,10 @@ final class PreviewRenderer: ObservableObject {
     /// True only when building a recipe takes long enough to notice
     /// (first-time model inference such as LaMa or segmentation).
     @Published private(set) var slow = false
+    /// Histogram of the displayed edit, refreshed shortly after it settles.
+    @Published private(set) var histogram: Histogram?
     private(set) var base: PreviewBase?
+    private var histogramTask: Task<Void, Never>?
 
     private struct Job { let base: PreviewBase; let settings: PhotoSettings; let faces: [FaceAdjustment]; let strength: Double }
     private var pending: Job?
@@ -48,6 +51,19 @@ final class PreviewRenderer: ObservableObject {
         failure = nil
         slowTimer?.cancel()
         slow = false
+        histogram = nil
+        if let image = base?.image { scheduleHistogram(image) } else { histogramTask?.cancel() }
+    }
+
+    private func scheduleHistogram(_ image: CIImage) {
+        histogramTask?.cancel()
+        histogramTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(90))
+            guard !Task.isCancelled else { return }
+            let result = await Task.detached(priority: .utility) { HistogramEngine.compute(image) }.value
+            guard !Task.isCancelled, let self, self.output === image else { return }
+            self.histogram = result
+        }
     }
 
     func request(settings: PhotoSettings, faces: [FaceAdjustment], strength: Double) {
@@ -80,6 +96,7 @@ final class PreviewRenderer: ObservableObject {
         case .success(let image):
             output = image
             failure = nil
+            scheduleHistogram(image)
         case .failure(let error):
             // Don't flash an error for a value the user has already moved past.
             if pending == nil { failure = error.localizedDescription }

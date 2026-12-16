@@ -128,15 +128,25 @@ struct EditorCanvas: View {
     let marks: CanvasMarks
     let tapEnabled: Bool
     let onTap: (CGPoint) -> Void
+    /// When set, the canvas shows a crop frame and its own gestures pause.
+    let crop: Binding<CGRect?>?
+    let cropAspect: CGFloat?
+    let onCropBegin: () -> Void
 
-    init(edited: CIImage, original: CIImage, forceOriginal: Bool = false, marks: CanvasMarks = .empty, tapEnabled: Bool = false, onTap: @escaping (CGPoint) -> Void = { _ in }) {
+    init(edited: CIImage, original: CIImage, forceOriginal: Bool = false, marks: CanvasMarks = .empty, tapEnabled: Bool = false, onTap: @escaping (CGPoint) -> Void = { _ in },
+         crop: Binding<CGRect?>? = nil, cropAspect: CGFloat? = nil, onCropBegin: @escaping () -> Void = {}) {
         self.edited = edited
         self.original = original
         self.forceOriginal = forceOriginal
         self.marks = marks
         self.tapEnabled = tapEnabled
         self.onTap = onTap
+        self.crop = crop
+        self.cropAspect = cropAspect
+        self.onCropBegin = onCropBegin
     }
+
+    private var cropping: Bool { crop != nil }
 
     @State private var transform = CanvasTransform()
     @State private var pinchStart: CanvasTransform?
@@ -155,8 +165,11 @@ struct EditorCanvas: View {
                 if !showingOriginal {
                     CanvasMarksView(marks: marks, rect: rect).allowsHitTesting(false)
                 }
+                if let crop, !showingOriginal {
+                    CropOverlay(image: rect, crop: crop, aspect: cropAspect, onBegin: onCropBegin)
+                }
                 if showingOriginal {
-                    badge("ẢNH GỐC").padding(10)
+                    badge("Ảnh gốc").padding(10).frame(maxWidth: .infinity, alignment: .top)
                 }
                 if transform.zoom > 1.01 {
                     badge("\(Int((transform.zoom * 100).rounded()))%")
@@ -165,14 +178,17 @@ struct EditorCanvas: View {
                 }
             }
             .contentShape(Rectangle())
-            .gesture(tap(rect), including: tapEnabled ? .all : .none)
-            .simultaneousGesture(hold, including: tapEnabled ? .none : .all)
-            .simultaneousGesture(doubleTap(image: size, view: geo.size), including: tapEnabled ? .none : .all)
-            .simultaneousGesture(magnify(image: size, view: geo.size))
-            .simultaneousGesture(pan(image: size, view: geo.size))
+            // A disabled gesture uses `.subviews`, not `.none`: `.none` would also
+            // switch off every gesture inside (tap tools, crop handles).
+            .gesture(tap(rect), including: tapEnabled ? .all : .subviews)
+            .simultaneousGesture(hold, including: tapEnabled || cropping ? .subviews : .all)
+            .simultaneousGesture(doubleTap(image: size, view: geo.size), including: tapEnabled || cropping ? .subviews : .all)
+            .simultaneousGesture(magnify(image: size, view: geo.size), including: cropping ? .subviews : .all)
+            .simultaneousGesture(pan(image: size, view: geo.size), including: cropping ? .subviews : .all)
         }
         .clipped()
         .onChange(of: edited.extent.size) { _, _ in transform = CanvasTransform() }
+        .onChange(of: cropping) { _, _ in transform = CanvasTransform() }
     }
 
     private func badge(_ text: String) -> some View {

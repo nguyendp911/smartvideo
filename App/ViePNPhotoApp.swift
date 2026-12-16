@@ -23,6 +23,12 @@ struct PhotoStudio: View {
     @State private var busy = false
     @State private var exporting = false
     @State private var error = ""
+    /// Positive confirmations (saved, exported) shown in the accent colour, not as errors.
+    @State private var notice = ""
+    @State private var hslBand: ColorBand = .red
+    @State private var cropAspect: CGFloat?
+    @State private var cropPreset = "Tự do"
+    @AppStorage("showHistogram") private var showHistogram = true
     @State private var output: URL?
     @State private var format = "PNG16"
     @State private var size = 100000
@@ -56,9 +62,15 @@ struct PhotoStudio: View {
     private var previewFailed: Bool { renderer.failure != nil }
     private var message: String { renderer.failure ?? error }
     /// Tap tools work in source coordinates, so they need an uncropped, unrotated image.
-    private var geometryEdited: Bool { settings.straighten != 0 || settings.cropRatio != 0 }
-    private struct RenderKey: Equatable { let settings: PhotoSettings; let strength: Double; let faces: Bool; let revision: UUID }
-    private var key: RenderKey { RenderKey(settings:settings,strength:strength,faces:localFaces,revision:revision) }
+    private var geometryEdited: Bool { settings.straighten != 0 || settings.cropRatio != 0 || settings.cropRect != nil }
+    private struct RenderKey: Equatable { let settings: PhotoSettings; let strength: Double; let faces: Bool; let revision: UUID; let cropEditing: Bool }
+    private var key: RenderKey { RenderKey(settings:settings,strength:strength,faces:localFaces,revision:revision,cropEditing:tab == .crop) }
+    /// While the crop tab is open the whole (rotated) photo is shown under the crop frame.
+    private var displaySettings: PhotoSettings {
+        var s=settings
+        if tab == .crop { s.cropRect=nil; s.cropRatio=0 }
+        return s
+    }
 
     // MARK: Undo / redo
 
@@ -88,7 +100,7 @@ struct PhotoStudio: View {
         .task(id:referenceItem){await matchReference()}
         .task(id:selection) {
             guard let selection else { return }
-            let token=UUID(); revision=token; busy=true; source=nil; original=nil; renderer.reset(nil); RenderCache.shared.removeAll(); requestedLook=nil; lookThumbnails=[:]; plan=nil; output=nil; error=""; settings=PhotoSettings(); undo=[]; redo=[]; strength=1; localFaces=true; compare=false; tab = .ai; referenceItem=nil; retouchTool = .none; shapeMode=false; shapeScanning=false; shapePart = .chest; healSource=nil; neural=false
+            let token=UUID(); revision=token; busy=true; source=nil; original=nil; renderer.reset(nil); RenderCache.shared.removeAll(); requestedLook=nil; lookThumbnails=[:]; plan=nil; output=nil; error=""; settings=PhotoSettings(); undo=[]; redo=[]; strength=1; localFaces=true; compare=false; tab = .ai; referenceItem=nil; notice=""; cropAspect=nil; cropPreset="Tự do"; retouchTool = .none; shapeMode=false; shapeScanning=false; shapePart = .chest; healSource=nil; neural=false
             do {
                 guard let data=try await selection.loadTransferable(type:Data.self) else { throw PhotoEngineError.invalid }
                 // Decode and downscale once; every later edit renders from this base.
@@ -112,7 +124,7 @@ struct PhotoStudio: View {
         .onChange(of:key) { _,_ in
             output=nil
             guard source != nil else { return }
-            renderer.request(settings:settings,faces:faces,strength:strength)
+            renderer.request(settings:displaySettings,faces:faces,strength:strength)
         }
     }
 
@@ -142,7 +154,12 @@ struct PhotoStudio: View {
         VStack(spacing:0) {
             topBar
             ZStack {
-                EditorCanvas(edited:renderer.output ?? base.image,original:base.image,forceOriginal:compare,marks:canvasMarks,tapEnabled:tapEnabled,onTap:handleTap)
+                EditorCanvas(edited:renderer.output ?? base.image,original:base.image,forceOriginal:compare,marks:canvasMarks,tapEnabled:tapEnabled,onTap:handleTap,
+                             crop:tab == .crop ? cropBinding:nil,cropAspect:cropAspect,onCropBegin:{remember()})
+                if showHistogram, tab != .crop, !compare, let histogram=renderer.histogram {
+                    HistogramView(histogram:histogram).padding(10)
+                        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading).allowsHitTesting(false)
+                }
                 if busy { ProgressView("Đang phân tích…").padding(16).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:14)) }
                 if rendering || reviewBusy {
                     ProgressView().controlSize(.small).padding(12)
@@ -171,6 +188,7 @@ struct PhotoStudio: View {
             Button{Task{await inspectFullResolution()}}label:{BarIcon(symbol:"plus.magnifyingglass",label:"Kiểm tra ảnh độ phân giải gốc")}
                 .disabled(busy || rendering || reviewBusy || exporting || previewFailed)
             Menu {
+                Toggle(isOn:$showHistogram){Label("Biểu đồ sáng tối",systemImage:"chart.bar")}
                 Button(role:.destructive){resetAll()}label:{Label("Đặt lại tất cả chỉnh sửa",systemImage:"arrow.counterclockwise")}
             } label: { BarIcon(symbol:"ellipsis.circle",label:"Tùy chọn khác") }.disabled(busy)
             Button{selectTab(.export)}label:{
@@ -197,6 +215,7 @@ struct PhotoStudio: View {
                 case .export: exportPanel
                 }
                 if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.orange) }
+                else if !notice.isEmpty { Label(notice,systemImage:"checkmark.circle.fill").font(.caption).foregroundStyle(accent) }
             }
             .padding(.horizontal,18).padding(.vertical,14)
             .frame(maxWidth:.infinity,alignment:.leading)
@@ -314,9 +333,9 @@ struct PhotoStudio: View {
     private var aiPanel: some View {
         VStack(alignment:.leading,spacing:10) {
             Button { Task { await auto() } } label: {
-                HStack { Image(systemName:"wand.and.stars"); Text("AI Auto Pro").fontWeight(.semibold); Spacer(); Image(systemName:"arrow.right") }.padding(12).foregroundStyle(.black).background(accent,in:RoundedRectangle(cornerRadius:12))
+                HStack { Image(systemName:"wand.and.stars"); Text("Tự chỉnh bằng AI").fontWeight(.semibold); Spacer(); Image(systemName:"arrow.right") }.padding(12).foregroundStyle(.black).background(accent,in:RoundedRectangle(cornerRadius:12))
             }.disabled(busy)
-            Text("PREMIUM COLLECTION").font(.caption.weight(.semibold)).tracking(1.5).foregroundStyle(accent)
+            sectionHeader("Bộ màu")
             ScrollView(.horizontal,showsIndicators:false){
                 HStack(spacing:10){
                     Button{requestedLook=nil;Task{await auto()}}label:{
@@ -341,44 +360,41 @@ struct PhotoStudio: View {
             }.disabled(busy)
             if let look=requestedLook{Text(look.subtitle).font(.caption).foregroundStyle(.secondary)}
             if let grade=settings.premiumGrade {Text("Đang áp dụng: "+grade.look.title+" · "+grade.amount.formatted(.percent.precision(.fractionLength(0)))).font(.caption.weight(.medium)).foregroundStyle(accent)}
-            else if requestedLook != nil && !busy{Text("Preset chưa vượt kiểm tra chất lượng trên ảnh này.").font(.caption).foregroundStyle(.orange)}
+            else if requestedLook != nil && !busy{Text("Bộ màu này chưa hợp với ảnh nên chưa được áp dụng.").font(.caption).foregroundStyle(.secondary)}
             control("Cường độ",value:$strength,range:0...1,reset:1,unit:.percent)
             if let plan {
                 if let regions=settings.portraitRegions,!regions.isEmpty {
-                    DisclosureGroup("Retouch theo vùng đã nhận diện") {
+                    DisclosureGroup("Chỉnh theo vùng khuôn mặt, cơ thể") {
                         ForEach(PortraitPart.allCases.filter{part in regions.contains{$0.part==part}},id:\.self){part in
                             control(part.title,value:Binding(get:{settings.portraitRegions?.first(where:{$0.part==part})?.amount ?? 0},set:{v in settings.portraitRegions=settings.portraitRegions?.map{r in r.part==part ? PortraitRegion(part:r.part,mask:r.mask,x:r.x,y:r.y,width:r.width,height:r.height,amount:v):r}}),range:0...1,neutral:0)
                         }
                     }.tint(accent)
                 }
-                HStack { Text(plan.scene).font(.subheadline.weight(.medium)); Spacer(); Label(plan.accepted ? "Đã chỉnh ảnh" : "Không có đề xuất tốt hơn",systemImage:plan.accepted ? "checkmark.shield" : "shield").font(.caption).foregroundStyle(accent) }
-                Text(plan.summary.isEmpty ? "Ảnh được giữ nguyên vì không tìm được phương án cải thiện an toàn. Bạn vẫn có thể chỉnh tay." : plan.summary.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
-                if let before=plan.aestheticBefore,let after=plan.aestheticAfter {Text(String(format:"Vision thẩm mỹ: %.2f → %.2f",before,after)).font(.caption).foregroundStyle(accent)}
-                if plan.accepted {Text("Thay đổi RGB trung bình: \(plan.pixelChange.formatted(.percent.precision(.fractionLength(1))))").font(.caption.monospacedDigit()).foregroundStyle(accent)}
-                HStack {
-                    metric("Độ sáng",plan.before.median,plan.after.median)
-                    metric("Sát trắng",plan.before.clippedLight,plan.after.clippedLight)
-                    metric("Sát đen",plan.before.clippedDark,plan.after.clippedDark)
-                }
+                HStack { Text(plan.scene).font(.subheadline.weight(.medium)); Spacer(); Label(plan.accepted ? "Đã chỉnh" : "Ảnh đã đẹp sẵn",systemImage:plan.accepted ? "checkmark.circle" : "sparkles").font(.caption).foregroundStyle(accent) }
+                Text(plan.summary.isEmpty ? "Ảnh đã cân bằng tốt nên được giữ nguyên. Bạn vẫn có thể chỉnh tay." : plan.summary.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
                 if !plan.faces.isEmpty { Toggle("Nâng sáng khuôn mặt",isOn:$localFaces).tint(accent) }
-                Text("Chỉ số của đề xuất AI ban đầu, không phải điểm thẩm mỹ. Ảnh gốc không bị ghi đè.").font(.caption2).foregroundStyle(.secondary)
-                Button("Ghi nhận chỉnh sửa này vào gu cá nhân"){PersonalStyle.save(StyleExample(scene:plan.scene,brightness:plan.before.median,settings:settings.scaled(strength)));styleCount=PersonalStyle.load().count}
-                Button("Áp dụng gu cá nhân"){applyStyle()}.disabled(styleCount<3)
-                HStack{Text("\(styleCount) mẫu · lưu thông số trên máy").font(.caption);Spacer();Button("Xóa gu",role:.destructive){PersonalStyle.clear();styleCount=0}.font(.caption)}
-            } else { Text("Nhận diện cảnh, phân tích sáng tối và kiểm tra kết quả tự động. Hoạt động offline.").font(.caption).foregroundStyle(.secondary) }
+                sectionHeader("Phong cách của tôi")
+                HStack(spacing:16) {
+                    Button("Lưu phong cách này"){PersonalStyle.save(StyleExample(scene:plan.scene,brightness:plan.before.median,settings:settings.scaled(strength)));styleCount=PersonalStyle.load().count;notice="Đã lưu vào phong cách của bạn."}
+                    Button("Áp dụng"){applyStyle()}.disabled(styleCount<3)
+                    Spacer()
+                    if styleCount>0 { Button("Xóa",role:.destructive){PersonalStyle.clear();styleCount=0} }
+                }.font(.subheadline).tint(accent)
+                Text(styleCount<3 ? "Lưu ít nhất 3 ảnh cùng loại để AI học phong cách của bạn (đã có \(styleCount))." : "Đã học từ \(styleCount) ảnh mẫu.").font(.caption2).foregroundStyle(.secondary)
+            } else { Text("AI nhận diện cảnh và tự cân bằng ánh sáng, màu sắc. Mọi xử lý diễn ra trên máy.").font(.caption).foregroundStyle(.secondary) }
         }
-    }
-    private func metric(_ name:String,_ a:Double,_ b:Double) -> some View {
-        VStack(alignment:.leading,spacing:4) { Text(name).font(.caption2).foregroundStyle(.secondary); Text(String(format:"%.0f%% → %.0f%%",a*100,b*100)).font(.caption.monospacedDigit()) }.frame(maxWidth:.infinity,alignment:.leading).padding(8).background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:8))
     }
 
     private var lightPanel: some View {
         VStack(alignment:.leading,spacing:12) {
             control("Phơi sáng",value:$settings.exposure,range:-2...2,neutral:0)
-            control("Trung độ",value:Binding(get:{settings.midtone ?? 0},set:{settings.midtone=$0}),range:-0.8...1,neutral:0)
+            control("Tông trung",value:Binding(get:{settings.midtone ?? 0},set:{settings.midtone=$0}),range:-0.8...1,neutral:0)
             control("Tương phản",value:$settings.contrast,range:0.65...1.5,neutral:1)
             control("Vùng sáng",value:$settings.highlights,range:-1...0,neutral:0)
             control("Vùng tối",value:$settings.shadows,range:0...1,neutral:0)
+            sectionHeader("Đường cong")
+            CurveEditor(curve:Binding(get:{settings.curve ?? ToneCurve()},set:{settings.curve=$0.isIdentity ? nil:$0}),onBegin:{remember()})
+            Text("Kéo điểm lên để sáng hơn, xuống để tối hơn. Chạm đúp để đặt lại.").font(.caption2).foregroundStyle(.secondary)
         }
     }
 
@@ -387,8 +403,17 @@ struct PhotoStudio: View {
             control("Bão hòa",value:$settings.saturation,range:0...2,neutral:1)
             control("Nhiệt độ màu",value:$settings.warmth,range:-1...1,neutral:0)
             control("Sắc thái",value:$settings.tint,range:-1...1,neutral:0)
-            control("Vibrance",value:$settings.vibrance,range:-1...1,neutral:0)
-            PhotosPicker(selection:$referenceItem,matching:.images){Label("Khớp màu từ ảnh mẫu",systemImage:"photo.on.photo").font(.subheadline)}.tint(accent)
+            control("Độ rực",value:$settings.vibrance,range:-1...1,neutral:0)
+            sectionHeader("Màu theo dải")
+            ColorBandPicker(selection:$hslBand,edited:editedBands)
+            control("Sắc màu · "+hslBand.title,value:hslChannel(\.hue),range:-1...1,neutral:0)
+            control("Độ bão hòa · "+hslBand.title,value:hslChannel(\.saturation),range:-1...1,neutral:0)
+            control("Độ sáng · "+hslBand.title,value:hslChannel(\.luminance),range:-1...1,neutral:0)
+            HStack(spacing:16) {
+                PhotosPicker(selection:$referenceItem,matching:.images){Label("Khớp màu từ ảnh mẫu",systemImage:"photo.on.photo")}
+                Spacer()
+                if settings.hsl != nil { Button("Đặt lại dải màu"){remember();settings.hsl=nil} }
+            }.font(.subheadline).tint(accent)
         }
     }
 
@@ -396,9 +421,19 @@ struct PhotoStudio: View {
         VStack(alignment:.leading,spacing:12) {
             control("Khử nhiễu",value:$settings.noise,range:0...1,neutral:0)
             control("Độ nét",value:$settings.sharpness,range:0...1,neutral:0)
-            control("Giảm mờ sương (tương phản)",value:$settings.dehaze,range:0...1,neutral:0)
-            control("Làm dịu chi tiết khuôn mặt",value:$settings.portraitSoftness,range:0...1,neutral:0)
+            control("Khử sương mù",value:$settings.dehaze,range:0...1,neutral:0)
+            control("Làm mịn da",value:$settings.portraitSoftness,range:0...1,neutral:0)
         }
+    }
+
+    private func hslChannel(_ channel: WritableKeyPath<HSLAdjust,[Double]>) -> Binding<Double> {
+        let band=hslBand.rawValue
+        return Binding(get:{(settings.hsl ?? HSLAdjust())[keyPath:channel][band]},
+                       set:{v in var h=settings.hsl ?? HSLAdjust();h[keyPath:channel][band]=v;settings.hsl=h.isIdentity ? nil:h})
+    }
+    private var editedBands: Set<ColorBand> {
+        guard let h=settings.hsl else{return []}
+        return Set(ColorBand.allCases.filter{abs(h.hue[$0.rawValue])+abs(h.saturation[$0.rawValue])+abs(h.luminance[$0.rawValue])>0.0001})
     }
 
     private var availableRetouchTools: [RetouchTool] {
@@ -440,11 +475,11 @@ struct PhotoStudio: View {
     private var bodyShapePanel:some View {
         VStack(alignment:.leading,spacing:12) {
             HStack{
-                Text("BODY RESHAPE").font(.headline).foregroundStyle(accent)
+                sectionHeader("Chỉnh dáng")
                 Spacer()
                 Button{Task{await scanBody()}}label:{Label(shapeScanning ? "Đang nhận diện":"AI nhận diện",systemImage:"figure.stand")}.font(.caption).disabled(shapeScanning || busy)
             }
-            Text("Thay đổi hình dáng thật trên ảnh: giảm / tăng kích thước từng vùng. Không phải chỉnh màu da.").font(.caption).foregroundStyle(.secondary)
+            Text("Thu gọn hoặc mở rộng từng vùng cơ thể.").font(.caption).foregroundStyle(.secondary)
             LazyVGrid(columns:[GridItem(.adaptive(minimum:76),spacing:6)],spacing:6) {
                 ForEach(BodyShapePart.allCases){part in
                     Button{
@@ -468,7 +503,7 @@ struct PhotoStudio: View {
                         var b=a;if b.part==shapePart{b.amount=v};return b
                     }
                 }),range:-1...1,neutral:0)
-                Text("−100 thu nhỏ · 0 giữ nguyên · +100 mở rộng (giới hạn biến dạng an toàn).").font(.caption2).foregroundStyle(.secondary)
+                Text("Kéo sang trái để thu gọn, sang phải để mở rộng.").font(.caption2).foregroundStyle(.secondary)
                 Button("Xóa vùng "+shapePart.title){remember();settings.bodyShape=anchors.filter{$0.part != shapePart};shapeMode=true}
                     .font(.caption)
             }else{
@@ -485,7 +520,7 @@ struct PhotoStudio: View {
             if geometryEdited{Text("Đặt lại cắt/xoay trước khi chọn vị trí mới.").font(.caption).foregroundStyle(.orange)}
             Button("Đặt lại toàn bộ hình thể"){remember();settings.bodyShape=anchors.map{var a=$0;a.amount=0;return a}}
                 .font(.caption).disabled(anchors.isEmpty)
-            Text("Đường nét nền gần vùng chỉnh cũng có thể thay đổi. Hãy dùng biểu tượng kính lúp để kiểm tra ảnh gốc kích thước đầy đủ.").font(.caption2).foregroundStyle(.secondary)
+            Text("Nền sát vùng chỉnh có thể cong theo. Kiểm tra kỹ bằng nút kính lúp.").font(.caption2).foregroundStyle(.secondary)
         }
     }
     @MainActor private func scanBody() async {
@@ -513,23 +548,52 @@ struct PhotoStudio: View {
             control("Làm mờ hậu cảnh",value:$settings.backgroundBlur,range:0...1,neutral:0)
             control("Màu hậu cảnh",value:$settings.backgroundSat,range:0...1.5,neutral:1)
             if NeuralRegionEngine.available("SkySegSmall"){
-                sectionHeader("Bầu trời · SkySegSmall")
+                sectionHeader("Bầu trời")
                 control("Sáng tối bầu trời",value:$settings.skyEV,range:-1...1,neutral:0)
                 control("Màu bầu trời",value:$settings.skySat,range:0...1.5,neutral:1)
             }
-            sectionHeader("Chi tiết chân dung · Vision Landmarks")
+            sectionHeader("Chân dung")
             control("Ánh sáng mắt",value:$settings.eyeLight,range:0...1,neutral:0)
             control("Màu môi",value:$settings.lipColor,range:-1...1,neutral:0)
             Button("Đặt lại vùng"){remember();settings.subjectEV=0;settings.backgroundBlur=0;settings.backgroundSat=1;settings.skyEV=0;settings.skySat=1;settings.eyeLight=0;settings.lipColor=0}.font(.caption).tint(accent)
-            Text("Apple Vision tách tiền cảnh; không có chủ thể thì báo lỗi thay vì sửa toàn ảnh.").font(.caption).foregroundStyle(.secondary)
+            Text("Cần có người hoặc chủ thể rõ ràng trong ảnh.").font(.caption2).foregroundStyle(.secondary)
         }
+    }
+    private static let cropPresets:[(String,CGFloat?)]=[("Tự do",nil),("Gốc",-1),("1:1",1),("4:5",0.8),("3:2",1.5),("9:16",9.0/16.0),("16:9",16.0/9.0)]
+    private var cropBinding:Binding<CGRect?> {
+        Binding(get:{settings.cropRect},set:{settings.cropRect=$0;settings.cropRatio=0})
+    }
+    private func applyCropPreset(_ name:String,_ value:CGFloat?) {
+        guard let base=renderer.base else{return}
+        let imageAspect=base.image.extent.width/max(1,base.image.extent.height)
+        remember()
+        cropPreset=name;settings.cropRatio=0
+        if let value {
+            if value<0 { cropAspect=imageAspect;settings.cropRect=nil }
+            else { cropAspect=value;settings.cropRect=CropGeometry.fit(aspect:value,imageAspect:imageAspect) }
+        } else { cropAspect=nil }
     }
     private var compositionPanel:some View {
         VStack(alignment:.leading,spacing:12) {
-            Button("AI cân đường chân trời",systemImage:"level"){Task{await autoHorizon()}}.tint(accent)
-            control("Xoay cân bằng",value:$settings.straighten,range:-15...15,neutral:0,unit:.degrees)
-            Picker("Tỷ lệ",selection:$settings.cropRatio){Text("Gốc").tag(0.0);Text("1:1").tag(1.0);Text("4:5").tag(0.8);Text("9:16").tag(9.0/16.0);Text("16:9").tag(16.0/9.0)}.pickerStyle(.segmented)
-            Text("Cắt giữa, tự bỏ mép trống khi xoay. Không mở rộng bằng ảnh sinh.").font(.caption).foregroundStyle(.secondary)
+            ScrollView(.horizontal,showsIndicators:false) {
+                HStack(spacing:8) {
+                    ForEach(Self.cropPresets,id:\.0) { preset in
+                        Button{applyCropPreset(preset.0,preset.1)}label:{
+                            Text(preset.0).font(.system(size:13,weight:.medium)).padding(.horizontal,12).padding(.vertical,7)
+                                .background(cropPreset==preset.0 ? accent.opacity(0.2):Color.white.opacity(0.06),in:Capsule())
+                                .foregroundStyle(cropPreset==preset.0 ? accent:Color.white)
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+            control("Xoay",value:$settings.straighten,range:-15...15,neutral:0,unit:.degrees)
+            HStack(spacing:16) {
+                Button("Tự cân đường chân trời",systemImage:"level"){Task{await autoHorizon()}}
+                Spacer()
+                Button("Đặt lại"){remember();settings.cropRect=nil;settings.cropRatio=0;settings.straighten=0;cropAspect=nil;cropPreset="Tự do"}
+                    .disabled(!geometryEdited)
+            }.font(.subheadline).tint(accent)
+            Text("Kéo góc khung để cắt, kéo giữa khung để di chuyển.").font(.caption2).foregroundStyle(.secondary)
         }
     }
     @MainActor private func matchReference() async {
@@ -561,19 +625,19 @@ struct PhotoStudio: View {
         VStack(alignment:.leading,spacing:10) {
             Picker("Định dạng",selection:$format) { ForEach(["PNG16","PNG","JPEG","HEIC"],id:\.self) { Text($0=="PNG16" ? "PNG 16-bit":$0).tag($0) } }.pickerStyle(.segmented)
             Picker("Kích thước",selection:$size) { Text("Gốc").tag(100000); Text("4096 px").tag(4096); Text("2048 px").tag(2048); Text("1024 px").tag(1024) }
-            Toggle("Neural Restoration · Khử ô vuông AI",isOn:$neural).tint(accent).disabled(!Neural8KEngine.available)
+            Toggle("Phục hồi chi tiết bằng AI",isOn:$neural).tint(accent).disabled(!Neural8KEngine.available)
                 .onChange(of:neural){_,on in if on && format=="PNG16"{format="PNG"}}
             if neural {
-                Picker("Hệ số",selection:$neuralScale){Text("1× phục hồi").tag(1);Text("2×").tag(2);Text("4×").tag(4);Text("8K").tag(8)}.pickerStyle(.segmented)
-                Text("RealPLKSR khử nén trước hậu kỳ · Real-ESRGAN tái tạo chi tiết · ghép ô chồng lấn. 8K: cạnh dài 7680 px; có thể kết hợp nội suy cuối. Giới hạn \(NeuralRestoration.maximumPixels()/1_000_000) MP.").font(.caption)
+                Picker("Hệ số",selection:$neuralScale){Text("Giữ cỡ").tag(1);Text("2×").tag(2);Text("4×").tag(4);Text("8K").tag(8)}.pickerStyle(.segmented)
+                Text("Làm sạch vết nén và tái tạo chi tiết khi phóng to. Tối đa \(NeuralRestoration.maximumPixels()/1_000_000) MP.").font(.caption).foregroundStyle(.secondary)
             }
-            if !Neural8KEngine.available {Text("Mô hình phục hồi AI chưa có trong bản build này.").font(.caption).foregroundStyle(.orange)}
-            Button { Task { await export() } } label: { Label(exporting ? "Đang xuất…" : "Tạo bản sao chất lượng cao",systemImage:"square.and.arrow.up").frame(maxWidth:.infinity) }.buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.black).disabled(exporting || busy || rendering || previewFailed)
+            if !Neural8KEngine.available {Text("Phục hồi bằng AI chưa có trong bản này.").font(.caption).foregroundStyle(.orange)}
+            Button { Task { await export() } } label: { Label(exporting ? "Đang xuất…" : "Xuất ảnh",systemImage:"square.and.arrow.up").frame(maxWidth:.infinity) }.buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.black).disabled(exporting || busy || rendering || previewFailed)
             if let output {
                 ShareLink(item:output) { Label("Chia sẻ / Lưu vào Tệp",systemImage:"square.and.arrow.up") }
                 Button { Task { await save(output) } } label: { Label("Lưu vào ứng dụng Ảnh",systemImage:"square.and.arrow.down") }
             }
-            Text(neural ? "PNG không nén mất dữ liệu được khuyên dùng cho phục hồi neural 8-bit. AI có thể tái tạo chi tiết khác nguồn.": "PNG 16-bit giữ chuyển sắc, không tạo chi tiết AI. Gốc giữ kích thước nguồn (trừ cắt ảnh).").font(.caption).foregroundStyle(.secondary)
+            Text(neural ? "AI có thể tạo chi tiết không có trong ảnh gốc.": "Xuất bản sao, ảnh gốc không bị thay đổi.").font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -610,7 +674,7 @@ struct PhotoStudio: View {
     }
     @MainActor private func export() async {
         guard let source,!exporting,!previewFailed,!rendering else { return }
-        exporting=true; error=""; output=nil
+        exporting=true; error=""; notice=""; output=nil
         let snapshot=key,f=faces,fmt=format,sz=size,ai=neural,multiplier=neuralScale
         defer { exporting=false }
         do {
@@ -623,7 +687,7 @@ struct PhotoStudio: View {
         guard access == .authorized || access == .limited else { error="Chưa được cấp quyền lưu ảnh."; return }
         do {
             try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL:url) }
-            error="Đã lưu bản sao vào ứng dụng Ảnh."
+            notice="Đã lưu vào ứng dụng Ảnh."
         } catch { self.error=error.localizedDescription }
     }
 }

@@ -7,16 +7,16 @@ enum PremiumLook:String,CaseIterable,Codable,Identifiable {
     var id:String{rawValue}
     var title:String{
         switch self {
-        case .natural:return "True Color"
-        case .editorial:return "Portrait Editorial"
-        case .cinematic:return "Cinema 35"
-        case .golden:return "Golden Hour"
-        case .film:return "Vintage Film"
-        case .forest:return "Evergreen"
-        case .ocean:return "Ocean Blue"
-        case .nocturne:return "Night City"
-        case .pastel:return "Soft Pastel"
-        case .monochrome:return "Monochrome"
+        case .natural:return "Màu thật"
+        case .editorial:return "Chân dung tạp chí"
+        case .cinematic:return "Điện ảnh"
+        case .golden:return "Giờ vàng"
+        case .film:return "Phim cổ điển"
+        case .forest:return "Rừng xanh"
+        case .ocean:return "Biển xanh"
+        case .nocturne:return "Phố đêm"
+        case .pastel:return "Pastel dịu"
+        case .monochrome:return "Đen trắng"
         }
     }
     var subtitle:String{
@@ -121,7 +121,7 @@ enum PremiumColorStudio {
                   after.detail>=base.detail*0.70,abs(after.median-base.median)<(explicit ? 0.15:0.065),
                   added>=0.004,delta>=0.009 else{continue}
             if !explicit && after.saturation>base.saturation+0.075{continue}
-            return PhotoPlan(settings:settings,faces:plan.faces,scene:plan.scene,before:plan.before,after:after,summary:plan.summary+["Premium · "+look.title],accepted:true,pixelChange:delta)
+            return PhotoPlan(settings:settings,faces:plan.faces,scene:plan.scene,before:plan.before,after:after,summary:plan.summary+["Bộ màu "+look.title],accepted:true,pixelChange:delta)
         }
         return plan
     }
