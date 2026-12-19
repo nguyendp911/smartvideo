@@ -14,3 +14,6 @@ Tests/Fixtures/astronaut.png
 Tests/Fixtures/rocket.jpg
 
 NeuralAssets/FaceParsing.mlmodelc/
+
+scripts/mockup-assets/node_modules/
+scripts/mockup-assets/out/

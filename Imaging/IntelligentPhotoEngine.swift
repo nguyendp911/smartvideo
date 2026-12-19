@@ -38,6 +38,10 @@ struct PhotoSettings: Equatable, Codable {
     var skySat=1.0
     var eyeLight=0.0
     var lipColor=0.0
+    /// Mockup Studio layers, applied last (after crop) in preview and export alike.
+    var mockups:[MockupLayer]?=nil
+
+    func withoutMockups() -> Self { var s = self; s.mockups = nil; return s }
 
     func scaled(_ strength: Double) -> Self {
         let t = min(1, max(0, strength))
@@ -376,7 +380,8 @@ enum IntelligentPhotoEngine {
         out=try NeuralRegionEngine.sky(removed,graded:out,ev:s.skyEV,sat:s.skySat)
         out=try NeuralRegionEngine.detail(removed,graded:out,eyes:s.eyeLight,lips:s.lipColor)
         out=try BodyReshapeEngine.apply(out,anchors:s.bodyShape ?? [])
-        return AdvancedPhotoEngine.compose(out.cropped(to:im.extent),angle:settings.straighten,ratio:settings.cropRatio)
+        let composed=AdvancedPhotoEngine.compose(out.cropped(to:im.extent),angle:settings.straighten,ratio:settings.cropRatio)
+        return MockupCompositor.apply(composed,layers:settings.mockups ?? [])
     }
 
     static func preview(_ data: Data, settings: PhotoSettings, faces: [FaceAdjustment], strength: Double, limit: Int = 1600) throws -> UIImage {
