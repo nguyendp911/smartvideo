@@ -49,6 +49,9 @@ struct PhotoStudio: View {
     @State private var reviewImage:UIImage?
     @State private var reviewBusy=false
     @State private var revision = UUID()
+    @State private var mockupStudio=false
+    @State private var mockupBase:UIImage?
+    @State private var mockupLoading=false
     private struct EditSnapshot { let settings: PhotoSettings; let plan: PhotoPlan?; let strength: Double; let localFaces: Bool }
     @State private var undo: [EditSnapshot] = []
     private func remember() { undo.append(EditSnapshot(settings:settings,plan:plan,strength:strength,localFaces:localFaces)) }
@@ -71,7 +74,7 @@ struct PhotoStudio: View {
                                 .overlay {
                                     if (healingMode || removalMode || glassMode || shapeMode) && !compare {
                                         Color.clear.contentShape(Rectangle()).gesture(SpatialTapGesture().onEnded { value in
-                                            guard fitted.width>0,fitted.height>0,settings.straighten==0,settings.cropRatio==0,!busy,!rendering,!previewFailed,!exporting else{return}
+                                            guard fitted.width>0,fitted.height>0,settings.straighten==0,settings.cropRatio==0,!MockupCompositor.replacesFraming(settings.mockups ?? []),!busy,!rendering,!previewFailed,!exporting else{return}
                                             let p=CGPoint(x:min(1,max(0,value.location.x/fitted.width)),y:1-min(1,max(0,value.location.y/fitted.height)))
                                             if shapeMode {
                                                 var anchors=settings.bodyShape ?? []
@@ -129,7 +132,7 @@ struct PhotoStudio: View {
                         Button { remember(); settings=PhotoSettings(); plan=nil; localFaces=false; compare=false; strength=1; revision=UUID() } label: { Image(systemName:"arrow.counterclockwise") }.disabled(busy)
                     }.padding(12)
                     ScrollView(.horizontal,showsIndicators:false) { HStack(spacing:8) {
-                        ForEach(["AI","Hình thể","Ánh sáng","Màu","Chi tiết","Vùng AI","Bố cục","Xuất"],id:\.self) { item in
+                        ForEach(["AI","Hình thể","Ánh sáng","Màu","Chi tiết","Vùng AI","Bố cục","Mockup","Xuất"],id:\.self) { item in
                             Button(item){tab=item;healingMode=false;removalMode=false;glassMode=false;shapeMode=false;healSource=nil;if item == "Hình thể",settings.bodyShape == nil {Task{await scanBody()}}}.font(.subheadline).padding(9).background(tab==item ? accent.opacity(0.2):Color.white.opacity(0.06),in:Capsule()).foregroundStyle(tab==item ? accent:Color.white)
                         }
                     }.padding(.horizontal,12) }
@@ -172,6 +175,7 @@ struct PhotoStudio: View {
                             }
                             if tab == "Vùng AI" { regionPanel }
                             if tab == "Bố cục" { compositionPanel }
+                            if tab == "Mockup" { mockupPanel }
                             if tab == "Xuất" { exportPanel }
                             if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.orange) }
                         }.padding(16)
@@ -181,6 +185,13 @@ struct PhotoStudio: View {
             .toolbar(.hidden,for:.navigationBar)
         }
         .sheet(isPresented:$batch){BatchStudio()}
+        .fullScreenCover(isPresented:$mockupStudio){
+            if let mockupBase{
+                MockupStudioView(base:mockupBase,layers:settings.mockups ?? [],onDone:{layers in
+                    remember();settings.mockups=layers.isEmpty ? nil:layers;mockupStudio=false
+                },onCancel:{mockupStudio=false})
+            }
+        }
         .sheet(isPresented:$fullResolutionReview){if let reviewImage{FullResolutionReview(image:reviewImage)} }
         .task(id:referenceItem){await matchReference()}
         .task(id:selection) {
@@ -214,6 +225,35 @@ struct PhotoStudio: View {
                 guard !Task.isCancelled,key==snapshot else { return }
                 preview=result; rendering=false
             } catch { if !Task.isCancelled,key==snapshot { self.error=error.localizedDescription; rendering=false; previewFailed=true } }
+        }
+    }
+
+    private var mockupPanel: some View {
+        VStack(alignment:.leading,spacing:10) {
+            Text("MOCKUP STUDIO").font(.caption.weight(.semibold)).tracking(1.5).foregroundStyle(accent)
+            Text("71 mockup ánh sáng, bóng đổ, chất liệu, kính, thời tiết, retro, nền, khung ảnh và sản phẩm. Kéo thả lên ảnh, chỉnh blend, mask, xoay, thu phóng; áp dụng cho cả bản xuất.").font(.caption).foregroundStyle(.secondary)
+            Button{openMockupStudio()}label:{
+                HStack{if mockupLoading{ProgressView().controlSize(.small).tint(.black)}else{Image(systemName:"square.3.layers.3d")};Text(mockupLoading ? "Đang chuẩn bị ảnh…":"Mở Mockup Studio").fontWeight(.semibold);Spacer();Image(systemName:"arrow.right")}
+                    .padding(12).foregroundStyle(.black).background(accent,in:RoundedRectangle(cornerRadius:12))
+            }.disabled(busy || rendering || exporting || mockupLoading || source == nil)
+            if let layers=settings.mockups,!layers.isEmpty {
+                Text("Đang áp dụng \(layers.count) lớp mockup.").font(.caption)
+                Button("Gỡ toàn bộ mockup",role:.destructive){remember();settings.mockups=nil}
+                if MockupCompositor.replacesFraming(layers) {Text("Nền/khung làm thay đổi bố cục ảnh nên các công cụ chạm điểm (sửa điểm, xóa AI, kính, hình thể) tạm tắt.").font(.caption2).foregroundStyle(.orange)}
+            }
+        }
+    }
+
+    private func openMockupStudio() {
+        guard let source,!mockupLoading else{return}
+        let bare=settings.withoutMockups(),f=faces,s=strength
+        mockupLoading=true;error=""
+        Task{
+            do{
+                let image=try await Task.detached(priority:.userInitiated){try IntelligentPhotoEngine.preview(source,settings:bare,faces:f,strength:s,limit:1400)}.value
+                mockupBase=image;mockupStudio=true
+            }catch{self.error=error.localizedDescription}
+            mockupLoading=false
         }
     }
 
